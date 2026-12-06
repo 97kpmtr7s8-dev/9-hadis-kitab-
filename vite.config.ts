@@ -6,6 +6,7 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
+    base: '/9-hadis-kitab-/',
     plugins: [
       react(),
       tailwindcss(),
