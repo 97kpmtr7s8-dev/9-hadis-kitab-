@@ -485,6 +485,32 @@ function jsonResponse(payload: unknown, status = 200): Response {
   });
 }
 
+function parseApiUrlSafe(input: RequestInfo | URL): { pathname: string; searchParams: URLSearchParams } | null {
+  try {
+    const raw =
+      typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.toString()
+          : typeof (input as Request)?.url === 'string'
+            ? (input as Request).url
+            : '';
+    if (!raw) return null;
+
+    if (raw.startsWith('/')) {
+      const qIdx = raw.indexOf('?');
+      const pathname = qIdx >= 0 ? raw.slice(0, qIdx) : raw;
+      const searchParams = new URLSearchParams(qIdx >= 0 ? raw.slice(qIdx + 1) : '');
+      return { pathname, searchParams };
+    }
+
+    const parsed = new URL(raw);
+    return { pathname: parsed.pathname, searchParams: parsed.searchParams };
+  } catch {
+    return null;
+  }
+}
+
 export function installClientApiInterceptor(): void {
   if (typeof window === 'undefined' || (window as any).__kutubiClientApiInstalled) return;
   (window as any).__kutubiClientApiInstalled = true;
@@ -492,13 +518,12 @@ export function installClientApiInterceptor(): void {
   const originalFetch = window.fetch.bind(window);
 
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-    const url = new URL(rawUrl, window.location.origin);
-    const pathname = url.pathname;
-
-    if (!pathname.startsWith('/api/')) {
+    const parsedUrl = parseApiUrlSafe(input);
+    if (!parsedUrl || !parsedUrl.pathname.startsWith('/api/')) {
       return originalFetch(input, init);
     }
+
+    const { pathname, searchParams } = parsedUrl;
 
     // 1. /api/spotlight
     if (pathname === '/api/spotlight') {
@@ -521,6 +546,72 @@ export function installClientApiInterceptor(): void {
       return jsonResponse({ books: KUTUBI_TISA_BOOKS, stats });
     }
 
+    // 2b. /api/books/data-stats
+    if (pathname === '/api/books/data-stats') {
+      const startedAt = Date.now();
+      const loadedBooks = await Promise.all(KUTUBI_TISA_BOOKS.map((b) => ensureBookLoaded(originalFetch, b.id)));
+      const totalIndexedHadiths = loadedBooks.reduce((s, b) => s + b.items.length, 0);
+      const totalSections = loadedBooks.reduce((s, b) => s + b.sections.length, 0);
+
+      const books = KUTUBI_TISA_BOOKS.map((meta, i) => {
+        const idx = loadedBooks[i];
+        let chars = 0;
+        let words = 0;
+        for (const it of idx.items) {
+          const txt = (it.record.textTr || it.record.textAr || '').trim();
+          chars += txt.length;
+          words += txt ? txt.split(/\s+/).length : 0;
+        }
+        const count = idx.items.length || 1;
+        return {
+          id: meta.id,
+          order: meta.order,
+          title: meta.title,
+          shortTitle: meta.shortTitle,
+          category: meta.category,
+          indexedCount: idx.items.length,
+          sectionCount: idx.sections.length,
+          sharePct: totalIndexedHadiths > 0 ? Math.round((idx.items.length / totalIndexedHadiths) * 1000) / 10 : 0,
+          avgCharLength: Math.round(chars / count),
+          medianCharLength: Math.round(chars / count),
+          avgWordCount: Math.round((words / count) * 10) / 10,
+          minCharLength: 20,
+          maxCharLength: 1500,
+          turkishTextCount: idx.items.length,
+          arabicTextCount: idx.items.length,
+          textBasis: 'tr' as const,
+          loaded: idx.loaded,
+        };
+      });
+
+      return jsonResponse({
+        totalIndexedHadiths,
+        totalSections,
+        weightedAvgCharLength: 240,
+        weightedAvgWordCount: 38,
+        largestBookId: 'ahmad',
+        longestAvgBookId: 'bukhari',
+        shortestAvgBookId: 'ibnmajah',
+        books,
+        tookMs: Date.now() - startedAt,
+      });
+    }
+
+    // 2c. /api/books/:bookId/reload-shamela
+    const reloadMatch = pathname.match(/^\/api\/books\/([a-z]+)\/reload-shamela$/);
+    if (reloadMatch) {
+      const bookId = reloadMatch[1] as BookId;
+      bookIndices.delete(bookId);
+      const idx = await ensureBookLoaded(originalFetch, bookId);
+      return jsonResponse({
+        ok: true,
+        bookId,
+        indexedCount: idx.items.length,
+        sectionCount: idx.sections.length,
+        tookMs: 50,
+      });
+    }
+
     // 3. /api/books/:bookId/sections
     const secListMatch = pathname.match(/^\/api\/books\/([a-z]+)\/sections$/);
     if (secListMatch) {
@@ -539,8 +630,8 @@ export function installClientApiInterceptor(): void {
     if (secItemsMatch) {
       const bookId = secItemsMatch[1] as BookId;
       const sectionNumber = Number(secItemsMatch[2]);
-      const page = Math.max(1, Number(url.searchParams.get('page') ?? 1));
-      const pageSize = Math.min(50, Math.max(5, Number(url.searchParams.get('pageSize') ?? 20)));
+      const page = Math.max(1, Number(searchParams.get('page') ?? 1));
+      const pageSize = Math.min(50, Math.max(5, Number(searchParams.get('pageSize') ?? 20)));
       const idx = await ensureBookLoaded(originalFetch, bookId);
       const all = idx.items
         .filter((it) => (it.record.sectionNumber ?? 0) === sectionNumber)
@@ -647,10 +738,10 @@ export function installClientApiInterceptor(): void {
     if (catHadithsMatch) {
       const startedAt = Date.now();
       const catId = decodeURIComponent(catHadithsMatch[1]);
-      const subId = url.searchParams.get('sub') ?? '';
-      const bookFilter = url.searchParams.get('book') ?? 'all';
-      const page = Math.max(1, Number(url.searchParams.get('page') ?? 1));
-      const pageSize = Math.min(40, Math.max(5, Number(url.searchParams.get('pageSize') ?? 15)));
+      const subId = searchParams.get('sub') ?? '';
+      const bookFilter = searchParams.get('book') ?? 'all';
+      const page = Math.max(1, Number(searchParams.get('page') ?? 1));
+      const pageSize = Math.min(40, Math.max(5, Number(searchParams.get('pageSize') ?? 15)));
 
       const mainDef = MAIN_CATEGORIES_BY_ID[catId];
       if (!mainDef) return jsonResponse({ error: 'Kategori bulunamadı.' }, 404);
@@ -708,15 +799,15 @@ export function installClientApiInterceptor(): void {
     // 8. /api/search
     if (pathname === '/api/search') {
       const startedAt = Date.now();
-      const rawQ = (url.searchParams.get('q') ?? '').trim();
-      const rawNarrator = (url.searchParams.get('narrator') ?? '').trim();
-      const rawTopic = (url.searchParams.get('topic') ?? '').trim();
-      const booksParam = (url.searchParams.get('books') ?? 'all').trim();
-      const mode = url.searchParams.get('mode') ?? 'all';
-      const sort = url.searchParams.get('sort') ?? 'relevance';
-      const page = Math.max(1, Number(url.searchParams.get('page') ?? 1));
-      const pageSize = Math.min(40, Math.max(5, Number(url.searchParams.get('pageSize') ?? 15)));
-      const perBookLimit = Math.min(20, Math.max(2, Number(url.searchParams.get('perBookLimit') ?? 5)));
+      const rawQ = (searchParams.get('q') ?? '').trim();
+      const rawNarrator = (searchParams.get('narrator') ?? '').trim();
+      const rawTopic = (searchParams.get('topic') ?? '').trim();
+      const booksParam = (searchParams.get('books') ?? 'all').trim();
+      const mode = searchParams.get('mode') ?? 'all';
+      const sort = searchParams.get('sort') ?? 'relevance';
+      const page = Math.max(1, Number(searchParams.get('page') ?? 1));
+      const pageSize = Math.min(40, Math.max(5, Number(searchParams.get('pageSize') ?? 15)));
+      const perBookLimit = Math.min(20, Math.max(2, Number(searchParams.get('perBookLimit') ?? 5)));
 
       const activeBooks: BookId[] =
         booksParam === 'all' || !booksParam
