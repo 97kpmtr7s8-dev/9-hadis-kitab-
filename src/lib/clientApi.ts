@@ -1,3 +1,4 @@
+
 import {
   AHMAD_CHAPTERS,
   BOOKS_BY_ID,
@@ -341,5 +342,145 @@ export function installClientApiInterceptor(): void {
     } catch (e) {
       return jsonRes({ error: e instanceof Error ? e.message : 'Hata' }, 500);
     }
+  };
+}const STOP_WORDS = new Set([
+  've', 'ile', 'bir', 'bu', 'su', 'o', 'da', 'de', 'ki', 'mi', 'mu', 'mı', 'mü',
+  'icin', 'gibi', 'kadar', 'daha', 'en', 'her', 'hic', 'cok', 'az', 'var', 'yok',
+  'olan', 'olarak', 'oldu', 'olur', 'dedi', 'buyurdu', 'resulullah', 'allah', 'hz',
+  'rivayet', 'edildigine', 'gore', 'bize', 'onun', 'ona', 'onu', 'ben', 'sen', 'biz',
+]);
+
+function extractTerms(normStr: string): string[] {
+  return Array.from(
+    new Set(
+      normStr
+        .split(' ')
+        .filter((w) => w.length >= 4 && !STOP_WORDS.has(w) && !/^\d+$/.test(w)),
+    ),
+  );
+}
+
+export async function getHadithDetailDirect(bookId: BookId, num: number) {
+  const origFetch = window.fetch.bind(window);
+  const idx = await loadBook(origFetch, bookId);
+  const found = idx.byNumber.get(num);
+  if (!found) throw new Error('Hadis bulunamadı.');
+  let textAr = found.record.textAr;
+  if (!textAr) {
+    const slug = BOOKS_BY_ID[bookId]?.apiSlug || bookId;
+    const k = `${bookId}:${num}`;
+    if (arabicCache.has(k)) textAr = arabicCache.get(k)!.textAr;
+    else {
+      try {
+        const d = await getJson(origFetch, [
+          `https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/ara-${slug}/${num}.min.json`,
+        ]);
+        textAr = d.hadiths?.[0]?.text?.trim();
+        if (textAr) arabicCache.set(k, { textAr });
+      } catch { /* ignore */ }
+    }
+  }
+  const pos = idx.items.findIndex((it) => it.record.hadithNumber === num);
+  return {
+    hadith: { ...found.record, textAr },
+    book: BOOKS_BY_ID[bookId],
+    prevNumber: pos > 0 ? idx.items[pos - 1].record.hadithNumber : null,
+    nextNumber: pos >= 0 && pos < idx.items.length - 1 ? idx.items[pos + 1].record.hadithNumber : null,
+  };
+}
+
+export async function searchHadithsDirect(rawQ: string, page = 1, pageSize = 15, booksParam = 'all') {
+  const origFetch = window.fetch.bind(window);
+  const activeBooks: BookId[] =
+    booksParam === 'all' || !booksParam
+      ? ALL_BOOKS
+      : (booksParam.split(',').filter((id) => id in BOOKS_BY_ID) as BookId[]);
+  const loaded = await Promise.all(activeBooks.map((id) => loadBook(origFetch, id)));
+  const nq = norm(rawQ);
+  const tokens = nq.split(' ').filter((t) => t.length >= 2);
+  const isNum = /^\d{1,5}$/.test(nq);
+  const bookCounts: Record<string, number> = {};
+  const allScored: HadithRecord[] = [];
+  const groupedBySource: any[] = [];
+
+  for (const idx of loaded) {
+    const meta = BOOKS_BY_ID[idx.id];
+    const hits: HadithRecord[] = [];
+    for (const it of idx.items) {
+      if (!nq) hits.push(it.record);
+      else if (isNum && (it.record.hadithNumber === Number(nq) || Number(it.record.arabicNumber) === Number(nq)))
+        hits.push(it.record);
+      else if (tokens.length > 0 && tokens.every((t) => it.normText.includes(t))) hits.push(it.record);
+    }
+    bookCounts[idx.id] = hits.length;
+    if (hits.length > 0) {
+      allScored.push(...hits);
+      groupedBySource.push({
+        bookId: idx.id,
+        bookTitle: meta.title,
+        citationPrefix: meta.citationPrefix,
+        totalMatches: hits.length,
+        results: hits.slice(0, 5),
+      });
+    }
+  }
+  const total = allScored.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const safePage = Math.min(page, totalPages);
+  return {
+    query: rawQ,
+    total,
+    page: safePage,
+    pageSize,
+    totalPages,
+    tookMs: 5,
+    bookCounts,
+    groupedBySource,
+    results: allScored.slice((safePage - 1) * pageSize, safePage * pageSize),
+  };
+}
+
+export async function getHadithVariantsDirect(bookId: BookId, hadithNumber: number, includeSameBook = false) {
+  const startedAt = Date.now();
+  const origFetch = window.fetch.bind(window);
+  await Promise.all(ALL_BOOKS.map((id) => loadBook(origFetch, id)));
+  const srcIdx = bookIndices.get(bookId);
+  const srcItem = srcIdx?.byNumber.get(hadithNumber);
+  if (!srcItem) throw new Error('Referans hadis bulunamadı.');
+
+  const srcTerms = extractTerms(srcItem.normText);
+  const srcSet = new Set(srcTerms);
+  const variants: any[] = [];
+  const bookCounts: Record<string, number> = {};
+
+  for (const b of KUTUBI_TISA_BOOKS) {
+    bookCounts[b.id] = 0;
+    if (!includeSameBook && b.id === bookId) continue;
+    for (const it of bookIndices.get(b.id)?.items ?? []) {
+      if (b.id === bookId && it.record.hadithNumber === hadithNumber) continue;
+      const candTerms = extractTerms(it.normText);
+      const shared = candTerms.filter((t) => srcSet.has(t));
+      if (shared.length < 2) continue;
+      const unionSize = new Set([...srcTerms, ...candTerms]).size || 1;
+      const sim = Math.min(99, Math.round((shared.length / unionSize) * 180));
+      if (sim < 22) continue;
+      bookCounts[b.id] += 1;
+      variants.push({
+        hadith: it.record,
+        similarityPct: sim,
+        matchType: sim >= 48 ? 'lafzi' : 'manevi',
+        sharedTerms: shared.slice(0, 8),
+      });
+    }
+  }
+
+  variants.sort((a, b) => b.similarityPct - a.similarityPct);
+  const top = variants.slice(0, 40);
+  return {
+    sourceHadith: srcItem.record,
+    totalVariants: top.length,
+    tookMs: Date.now() - startedAt,
+    bookCounts,
+    variants: top,
   };
 }
