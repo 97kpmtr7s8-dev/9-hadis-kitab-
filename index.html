@@ -24,6 +24,14 @@
   </head>
   <body class="bg-[#FAF8F4] text-[#1C1917] antialiased selection:bg-[#14532D]/15 selection:text-[#14532D] dark:bg-[#141311] dark:text-[#EDEAE4] dark:selection:bg-[#4ADE80]/20 dark:selection:text-[#ECFDF5]">
     <div id="root"></div>
+    <script>
+      window.addEventListener('error', function(e) {
+        document.body.innerHTML = '<div style="padding:24px;color:#b91c1c;background:#fef2f2;font-family:monospace;font-size:14px;"><b>HATA:</b> ' + e.message + '<br><br><b>Dosya:</b> ' + e.filename + ' (Satır: ' + e.lineno + ')</div>';
+      });
+      window.addEventListener('unhandledrejection', function(e) {
+        document.body.innerHTML = '<div style="padding:24px;color:#b91c1c;background:#fef2f2;font-family:monospace;font-size:14px;"><b>PROMISE HATASI:</b> ' + e.reason + '</div>';
+      });
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
