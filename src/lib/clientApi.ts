@@ -1,3 +1,4 @@
+
 import {
   AHMAD_CHAPTERS,
   BOOKS_BY_ID,
@@ -442,5 +443,106 @@ export function installClientApiInterceptor(): void {
     } catch (e) {
       return jsonRes({ error: e instanceof Error ? e.message : 'Hata' }, 500);
     }
+  };
+}export async function getQuizQuestionDirect(mode: 'mixed' | 'book' | 'narrator' = 'mixed', excludeIds: string[] = []) {
+  const origFetch = window.fetch.bind(window);
+  await Promise.all(ALL_BOOKS.map((id) => loadBook(origFetch, id)));
+
+  const excludeSet = new Set(excludeIds);
+  const allPool: HadithRecord[] = [];
+  for (const b of KUTUBI_TISA_BOOKS) {
+    for (const it of bookIndices.get(b.id)?.items ?? []) {
+      if (!excludeSet.has(it.record.id) && it.record.textTr && it.record.textTr.length >= 25) {
+        allPool.push(it.record);
+      }
+    }
+  }
+  const pool = allPool.length > 0 ? allPool : CURATED_HADITHS;
+
+  const findNarrator = (h: HadithRecord) => {
+    const low = norm(`${h.textTr} ${h.narrator ?? ''}`);
+    return TOP_NARRATORS.find((n) => n.aliases.some((al) => low.includes(al) || (h.textAr ?? '').includes(al)));
+  };
+
+  let qType: 'book' | 'narrator' = mode === 'mixed' ? (Math.random() < 0.5 ? 'book' : 'narrator') : mode;
+  let chosen = pool[Math.floor(Math.random() * pool.length)];
+  let matchedNar = findNarrator(chosen);
+
+  if (qType === 'narrator' && !matchedNar) {
+    const narPool = pool.filter((h) => Boolean(findNarrator(h)));
+    if (narPool.length > 0) {
+      chosen = narPool[Math.floor(Math.random() * narPool.length)];
+      matchedNar = findNarrator(chosen);
+    } else {
+      qType = 'book';
+    }
+  }
+
+  const bookMeta = BOOKS_BY_ID[chosen.bookId];
+  let promptTitle = '';
+  let promptTextTr = chosen.textTr;
+  let matnWasTrimmed = false;
+  let hintText = '';
+  let correctChoiceId = '';
+  let choices: Array<{ id: string; label: string; arabicLabel?: string; sublabel?: string }> = [];
+
+  if (qType === 'book') {
+    promptTitle = 'Bu hadis Kütüb-i Tis’a’nın hangi temel kaynağında yer almaktadır?';
+    hintText = `Müellifi ${bookMeta.author} (${bookMeta.authorDeathHijri}) olan "${bookMeta.category}" grubundaki eserlerden biridir.`;
+    correctChoiceId = chosen.bookId;
+
+    const others = KUTUBI_TISA_BOOKS.filter((b) => b.id !== chosen.bookId)
+      .sort(() => Math.random() - 0.5)
+      .slice(0, 3);
+    choices = [bookMeta, ...others]
+      .sort(() => Math.random() - 0.5)
+      .map((b) => ({
+        id: b.id,
+        label: b.title,
+        arabicLabel: b.arabicTitle,
+        sublabel: `${b.author} · ${b.category}`,
+      }));
+  } else {
+    const nar = matchedNar!;
+    promptTitle = 'Bu rivayeti Hz. Peygamber’den (s.a.v.) nakleden sahâbî râvî kimdir?';
+    hintText = `Vefatı ${nar.deathHijri}. ${nar.roleNote}`;
+    correctChoiceId = nar.id;
+
+    // İlk cümledeki râvî adını gizle
+    const colonIdx = chosen.textTr.indexOf(':');
+    if (colonIdx > 0 && colonIdx < 90) {
+      promptTextTr = chosen.textTr.slice(colonIdx + 1).trim();
+      matnWasTrimmed = true;
+    }
+
+    const others = TOP_NARRATORS.filter((n) => n.id !== nar.id)
+      .sort(() => Math.random() - 0.5)
+      .slice(0, 3);
+    choices = [nar, ...others]
+      .sort(() => Math.random() - 0.5)
+      .map((n) => ({
+        id: n.id,
+        label: n.nameTr,
+        arabicLabel: n.nameAr,
+        sublabel: `Vefat: ${n.deathHijri}`,
+      }));
+  }
+
+  return {
+    questionId: `${chosen.id}:${Date.now()}`,
+    type: qType,
+    promptTitle,
+    promptTextTr,
+    promptTextAr: qType === 'book' ? chosen.textAr : undefined,
+    hintText,
+    correctChoiceId,
+    choices,
+    hadith: chosen,
+    explanation: {
+      citation: `${bookMeta.citationPrefix}, Hadis No: ${chosen.hadithNumber}`,
+      narratorNameTr: matchedNar?.nameTr,
+      fullTextTr: chosen.textTr,
+      matnWasTrimmed,
+    },
   };
 }
