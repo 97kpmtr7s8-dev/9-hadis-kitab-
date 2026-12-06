@@ -485,30 +485,42 @@ function jsonResponse(payload: unknown, status = 200): Response {
   });
 }
 
-function parseApiUrlSafe(input: RequestInfo | URL): { pathname: string; searchParams: URLSearchParams } | null {
-  try {
-    const raw =
-      typeof input === 'string'
-        ? input
-        : input instanceof URL
-          ? input.toString()
-          : typeof (input as Request)?.url === 'string'
-            ? (input as Request).url
-            : '';
-    if (!raw) return null;
-
-    if (raw.startsWith('/')) {
-      const qIdx = raw.indexOf('?');
-      const pathname = qIdx >= 0 ? raw.slice(0, qIdx) : raw;
-      const searchParams = new URLSearchParams(qIdx >= 0 ? raw.slice(qIdx + 1) : '');
-      return { pathname, searchParams };
+function parseQueryParams(queryStr: string): Record<string, string> {
+  const params: Record<string, string> = {};
+  if (!queryStr) return params;
+  for (const part of queryStr.split('&')) {
+    if (!part) continue;
+    const eqIdx = part.indexOf('=');
+    const k = eqIdx >= 0 ? part.slice(0, eqIdx) : part;
+    const v = eqIdx >= 0 ? part.slice(eqIdx + 1) : '';
+    try {
+      params[decodeURIComponent(k)] = decodeURIComponent(v.replace(/\+/g, ' '));
+    } catch {
+      params[k] = v;
     }
-
-    const parsed = new URL(raw);
-    return { pathname: parsed.pathname, searchParams: parsed.searchParams };
-  } catch {
-    return null;
   }
+  return params;
+}
+
+function extractApiRoute(input: RequestInfo | URL): { pathname: string; query: Record<string, string> } | null {
+  let raw = '';
+  if (typeof input === 'string') {
+    raw = input;
+  } else if (input && typeof (input as URL).href === 'string') {
+    raw = (input as URL).href;
+  } else if (input && typeof (input as Request).url === 'string') {
+    raw = (input as Request).url;
+  }
+  if (!raw) return null;
+
+  const apiIdx = raw.indexOf('/api/');
+  if (apiIdx === -1) return null;
+
+  const apiPart = raw.slice(apiIdx);
+  const qIdx = apiPart.indexOf('?');
+  const pathname = qIdx >= 0 ? apiPart.slice(0, qIdx) : apiPart;
+  const query = parseQueryParams(qIdx >= 0 ? apiPart.slice(qIdx + 1) : '');
+  return { pathname, query };
 }
 
 export function installClientApiInterceptor(): void {
@@ -518,12 +530,12 @@ export function installClientApiInterceptor(): void {
   const originalFetch = window.fetch.bind(window);
 
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const parsedUrl = parseApiUrlSafe(input);
-    if (!parsedUrl || !parsedUrl.pathname.startsWith('/api/')) {
+    const route = extractApiRoute(input);
+    if (!route) {
       return originalFetch(input, init);
     }
 
-    const { pathname, searchParams } = parsedUrl;
+    const { pathname, query } = route;
 
     // 1. /api/spotlight
     if (pathname === '/api/spotlight') {
@@ -630,8 +642,8 @@ export function installClientApiInterceptor(): void {
     if (secItemsMatch) {
       const bookId = secItemsMatch[1] as BookId;
       const sectionNumber = Number(secItemsMatch[2]);
-      const page = Math.max(1, Number(searchParams.get('page') ?? 1));
-      const pageSize = Math.min(50, Math.max(5, Number(searchParams.get('pageSize') ?? 20)));
+      const page = Math.max(1, Number(query.page ?? 1));
+      const pageSize = Math.min(50, Math.max(5, Number(query.pageSize ?? 20)));
       const idx = await ensureBookLoaded(originalFetch, bookId);
       const all = idx.items
         .filter((it) => (it.record.sectionNumber ?? 0) === sectionNumber)
@@ -738,10 +750,10 @@ export function installClientApiInterceptor(): void {
     if (catHadithsMatch) {
       const startedAt = Date.now();
       const catId = decodeURIComponent(catHadithsMatch[1]);
-      const subId = searchParams.get('sub') ?? '';
-      const bookFilter = searchParams.get('book') ?? 'all';
-      const page = Math.max(1, Number(searchParams.get('page') ?? 1));
-      const pageSize = Math.min(40, Math.max(5, Number(searchParams.get('pageSize') ?? 15)));
+      const subId = query.sub ?? '';
+      const bookFilter = query.book ?? 'all';
+      const page = Math.max(1, Number(query.page ?? 1));
+      const pageSize = Math.min(40, Math.max(5, Number(query.pageSize ?? 15)));
 
       const mainDef = MAIN_CATEGORIES_BY_ID[catId];
       if (!mainDef) return jsonResponse({ error: 'Kategori bulunamadı.' }, 404);
@@ -799,15 +811,15 @@ export function installClientApiInterceptor(): void {
     // 8. /api/search
     if (pathname === '/api/search') {
       const startedAt = Date.now();
-      const rawQ = (searchParams.get('q') ?? '').trim();
-      const rawNarrator = (searchParams.get('narrator') ?? '').trim();
-      const rawTopic = (searchParams.get('topic') ?? '').trim();
-      const booksParam = (searchParams.get('books') ?? 'all').trim();
-      const mode = searchParams.get('mode') ?? 'all';
-      const sort = searchParams.get('sort') ?? 'relevance';
-      const page = Math.max(1, Number(searchParams.get('page') ?? 1));
-      const pageSize = Math.min(40, Math.max(5, Number(searchParams.get('pageSize') ?? 15)));
-      const perBookLimit = Math.min(20, Math.max(2, Number(searchParams.get('perBookLimit') ?? 5)));
+      const rawQ = (query.q ?? '').trim();
+      const rawNarrator = (query.narrator ?? '').trim();
+      const rawTopic = (query.topic ?? '').trim();
+      const booksParam = (query.books ?? 'all').trim();
+      const mode = query.mode ?? 'all';
+      const sort = query.sort ?? 'relevance';
+      const page = Math.max(1, Number(query.page ?? 1));
+      const pageSize = Math.min(40, Math.max(5, Number(query.pageSize ?? 15)));
+      const perBookLimit = Math.min(20, Math.max(2, Number(query.perBookLimit ?? 5)));
 
       const activeBooks: BookId[] =
         booksParam === 'all' || !booksParam
