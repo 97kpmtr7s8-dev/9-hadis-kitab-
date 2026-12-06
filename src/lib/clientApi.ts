@@ -1,4 +1,5 @@
 
+
 import {
   AHMAD_CHAPTERS,
   BOOKS_BY_ID,
@@ -482,5 +483,139 @@ export async function getHadithVariantsDirect(bookId: BookId, hadithNumber: numb
     tookMs: Date.now() - startedAt,
     bookCounts,
     variants: top,
+  };
+const TOP_NARRATORS: Array<{
+  id: string;
+  nameTr: string;
+  nameAr: string;
+  group: 'muksirun' | 'hulefa' | 'hanim' | 'diger';
+  deathHijri: string;
+  roleNote: string;
+  aliases: string[];
+}> = [
+  { id: 'abu-hurayrah', nameTr: 'Ebû Hüreyre (r.a.)', nameAr: 'أبو هريرة رضي الله عنه', group: 'muksirun', deathHijri: 'v. 58', roleNote: 'En çok hadis rivayet eden sahâbî; Suffe ashabından.', aliases: ['ebu hureyre', 'abu hurayrah', 'أبو هريرة', 'ابي هريرة'] },
+  { id: 'ibn-umar', nameTr: 'Abdullah b. Ömer (r.a.)', nameAr: 'عبد الله بن عمر رضي الله عنهما', group: 'muksirun', deathHijri: 'v. 73', roleNote: 'Medine fıkhının ve sünnete bağlılığın öncü sahâbîsi.', aliases: ['ibn omer', 'abdullah b omer', 'ibn umar', 'ابن عمر', 'عبد الله بن عمر'] },
+  { id: 'anas', nameTr: 'Enes b. Mâlik (r.a.)', nameAr: 'أنس بن مالك رضي الله عنه', group: 'muksirun', deathHijri: 'v. 93', roleNote: 'On yıl boyunca Hz. Peygamber’in hizmetinde bulunan sahâbî.', aliases: ['enes b malik', 'enes', 'anas', 'أنس بن مالك', 'أنس'] },
+  { id: 'aisha', nameTr: 'Hz. Âişe (r.anhâ)', nameAr: 'عائشة أم المؤمنين رضي الله عنها', group: 'muksirun', deathHijri: 'v. 58', roleNote: 'Müminlerin annesi; fıkıh ve ev içi sünnetin en büyük râvîsi.', aliases: ['aise', 'aisha', 'عائشة'] },
+  { id: 'ibn-abbas', nameTr: 'Abdullah b. Abbâs (r.a.)', nameAr: 'عبد الله بن عباس رضي الله عنهما', group: 'muksirun', deathHijri: 'v. 68', roleNote: 'Tercümânü’l-Kur’ân ve Hibrü’l-Ümme lakaplı sahâbî.', aliases: ['ibn abbas', 'abdullah b abbas', 'ibn abbas', 'ابن عباس', 'عبد الله بن عباس'] },
+  { id: 'jabir', nameTr: 'Câbir b. Abdullah (r.a.)', nameAr: 'جابر بن عبد الله رضي الله عنهما', group: 'muksirun', deathHijri: 'v. 78', roleNote: 'Mescid-i Nebevî’de ilim halkası kuran Medineli sahâbî.', aliases: ['cabir b abdullah', 'cabir', 'jabir', 'جابر بن عبد الله', 'جابر'] },
+  { id: 'abu-said', nameTr: 'Ebû Saîd el-Hudrî (r.a.)', nameAr: 'أبو سعيد الخدري رضي الله عنه', group: 'muksirun', deathHijri: 'v. 74', roleNote: 'Ensâr’ın önde gelen fakih ve müftü sahâbîlerinden.', aliases: ['ebu said', 'abu said', 'أبو سعيد', 'أبي سعيد'] },
+  { id: 'ibn-masud', nameTr: 'Abdullah b. Mes‘ûd (r.a.)', nameAr: 'عبد الله بن مسعود رضي الله عنه', group: 'diger', deathHijri: 'v. 32', roleNote: 'Kûfe fıkıh ve kıraat ekolünün kurucu sahâbîsi.', aliases: ['ibn mesud', 'abdullah b mesud', 'ibn masud', 'ابن مسعود', 'عبد الله بن مسعود'] },
+  { id: 'ali', nameTr: 'Ali b. Ebî Tâlib (r.a.)', nameAr: 'علي بن أبي طالب رضي الله عنه', group: 'hulefa', deathHijri: 'v. 40', roleNote: 'Dördüncü halife; yargı ve ilim derinliğiyle meşhur.', aliases: ['ali b ebi talib', 'hz ali', 'ali ibn abi talib', 'علي بن أبي طالب'] },
+  { id: 'umar', nameTr: 'Ömer b. el-Hattâb (r.a.)', nameAr: 'عمر بن الخطاب رضي الله عنه', group: 'hulefa', deathHijri: 'v. 23', roleNote: 'İkinci halife; niyet hadisi ve devlet hukuku rivayetleri.', aliases: ['omer b hattab', 'hz omer', 'umar ibn al khattab', 'عمر بن الخطاب'] },
+  { id: 'abu-bakr', nameTr: 'Ebû Bekir es-Sıddîk (r.a.)', nameAr: 'أبو بكر الصديق رضي الله عنه', group: 'hulefa', deathHijri: 'v. 13', roleNote: 'İlk halife; rivayette titizliğiyle tanınan sıddîk sahâbî.', aliases: ['ebu bekir', 'abu bakr', 'أبو بكر', 'أبي بكر'] },
+  { id: 'uthman', nameTr: 'Osmân b. Affân (r.a.)', nameAr: 'عثمان بن عفان رضي الله عنه', group: 'hulefa', deathHijri: 'v. 35', roleNote: 'Üçüncü halife; abdest ve Kur’ân hizmetleriyle meşhur.', aliases: ['osman b affan', 'hz osman', 'uthman', 'عثمان بن عفان'] },
+  { id: 'umm-salamah', nameTr: 'Ümmü Seleme (r.anhâ)', nameAr: 'أم سلمة رضي الله عنها', group: 'hanim', deathHijri: 'v. 62', roleNote: 'Müminlerin annesi; aile ve ibadet ahkâmında önemli râvî.', aliases: ['ummu seleme', 'umm salamah', 'أم سلمة'] },
+  { id: 'abu-musa', nameTr: 'Ebû Mûsâ el-Eş‘arî (r.a.)', nameAr: 'أبو موسى الأشعري رضي الله عنه', group: 'diger', deathHijri: 'v. 44', roleNote: 'Basra ve Kûfe’de ilim yayan kıraat ve fıkıh âlimi sahâbî.', aliases: ['ebu musa', 'abu musa', 'أبو موسى', 'أبي موسى'] },
+  { id: 'bara', nameTr: 'Berâ b. Âzib (r.a.)', nameAr: 'البراء بن عازب رضي الله عنهما', group: 'diger', deathHijri: 'v. 72', roleNote: 'Namaz ve gazveler hakkında çok sayıda rivayeti bulunan sahâbî.', aliases: ['bera b azib', 'bara', 'البراء بن عازب'] },
+  { id: 'abu-dharr', nameTr: 'Ebû Zer el-Gıfârî (r.a.)', nameAr: 'أبو ذر الغفاري رضي الله عنه', group: 'diger', deathHijri: 'v. 32', roleNote: 'Zühd, ahlak ve tevhid rivayetleriyle tanınan sahâbî.', aliases: ['ebu zer', 'abu dharr', 'أبو ذر', 'أبي ذر'] },
+];
+
+export async function getNarratorStatsDirect() {
+  const origFetch = window.fetch.bind(window);
+  await Promise.all(ALL_BOOKS.map((id) => loadBook(origFetch, id)));
+
+  const bookTotals: Record<string, number> = {};
+  const bookAttributedTotals: Record<string, number> = {};
+  for (const b of KUTUBI_TISA_BOOKS) {
+    bookTotals[b.id] = 0;
+    bookAttributedTotals[b.id] = 0;
+  }
+
+  const countsByNarrator = new Map<string, Record<string, number>>();
+  for (const n of TOP_NARRATORS) {
+    const rec: Record<string, number> = {};
+    for (const b of KUTUBI_TISA_BOOKS) rec[b.id] = 0;
+    countsByNarrator.set(n.id, rec);
+  }
+
+  let totalIndexedHadiths = 0;
+  let totalAttributedHadiths = 0;
+
+  for (const b of KUTUBI_TISA_BOOKS) {
+    const items = bookIndices.get(b.id)?.items ?? [];
+    bookTotals[b.id] = items.length;
+    totalIndexedHadiths += items.length;
+
+    for (const it of items) {
+      let matchedAny = false;
+      for (const n of TOP_NARRATORS) {
+        if (n.aliases.some((al) => it.normText.includes(al) || (it.record.textAr ?? '').includes(al))) {
+          const map = countsByNarrator.get(n.id)!;
+          map[b.id] = (map[b.id] ?? 0) + 1;
+          matchedAny = true;
+        }
+      }
+      if (matchedAny) {
+        bookAttributedTotals[b.id] += 1;
+        totalAttributedHadiths += 1;
+      }
+    }
+  }
+
+  const narrators = TOP_NARRATORS.map((n) => {
+    const byBook = countsByNarrator.get(n.id)!;
+    const totalCount = Object.values(byBook).reduce((a, b) => a + b, 0);
+    return {
+      id: n.id,
+      nameTr: n.nameTr,
+      nameAr: n.nameAr,
+      group: n.group,
+      deathHijri: n.deathHijri,
+      roleNote: n.roleNote,
+      totalCount,
+      byBook,
+    };
+  }).sort((a, b) => b.totalCount - a.totalCount);
+
+  return {
+    totalIndexedHadiths,
+    totalAttributedHadiths,
+    attributionCoveragePct:
+      totalIndexedHadiths > 0 ? Math.round((totalAttributedHadiths / totalIndexedHadiths) * 1000) / 10 : 0,
+    bookTotals,
+    bookAttributedTotals,
+    narrators,
+  };
+}
+
+export async function getNarratorHadithsDirect(
+  narratorId: string,
+  bookFilter: BookId | 'all' = 'all',
+  page = 1,
+  pageSize = 10,
+) {
+  const origFetch = window.fetch.bind(window);
+  await Promise.all(ALL_BOOKS.map((id) => loadBook(origFetch, id)));
+
+  const def = TOP_NARRATORS.find((n) => n.id === narratorId) ?? TOP_NARRATORS[0];
+  const bookCounts: Record<string, number> = {};
+  const allMatched: HadithRecord[] = [];
+
+  for (const b of KUTUBI_TISA_BOOKS) {
+    bookCounts[b.id] = 0;
+    for (const it of bookIndices.get(b.id)?.items ?? []) {
+      const ok = def.aliases.some((al) => it.normText.includes(al) || (it.record.textAr ?? '').includes(al));
+      if (!ok) continue;
+      bookCounts[b.id] += 1;
+      if (bookFilter === 'all' || bookFilter === b.id) {
+        allMatched.push(it.record);
+      }
+    }
+  }
+
+  const totalCount = Object.values(bookCounts).reduce((a, b) => a + b, 0);
+  const total = allMatched.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const safePage = Math.min(page, totalPages);
+
+  return {
+    narrator: { ...def, totalCount, byBook: bookCounts },
+    bookCounts,
+    total,
+    page: safePage,
+    pageSize,
+    totalPages,
+    results: allMatched.slice((safePage - 1) * pageSize, safePage * pageSize),
   };
 }
