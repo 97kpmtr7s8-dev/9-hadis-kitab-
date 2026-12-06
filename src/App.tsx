@@ -92,7 +92,8 @@ const NARRATOR_SUGGESTIONS = [
   'İbn Şihâb ez-Zührî',
   'Nâfi‘',
   'Urve b. ez-Zübeyr',
-];function KutubiTisaApp() {
+];
+function KutubiTisaApp() {
   const {
     globalMemorizationMode,
     toggleGlobalMemorizationMode,
@@ -145,10 +146,22 @@ const NARRATOR_SUGGESTIONS = [
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
-  const [savedEntries, setSavedEntries] = useState<SavedHadithEntry[]>(() => loadSavedHadiths());
-  const [recentSearches, setRecentSearches] = useState<RecentSearchEntry[]>(() =>
-    loadRecentSearches(),
-  );
+  const [savedEntries, setSavedEntries] = useState<SavedHadithEntry[]>(() => {
+    try {
+      const res = loadSavedHadiths();
+      return Array.isArray(res) ? res : [];
+    } catch {
+      return [];
+    }
+  });
+  const [recentSearches, setRecentSearches] = useState<RecentSearchEntry[]>(() => {
+    try {
+      const res = loadRecentSearches();
+      return Array.isArray(res) ? res : [];
+    } catch {
+      return [];
+    }
+  });
   const [categoryCountMap, setCategoryCountMap] = useState>(
     () => new Map()
   );
@@ -176,7 +189,8 @@ const NARRATOR_SUGGESTIONS = [
     try {
       window.localStorage.setItem('kutubi_tisa_theme', darkMode ? 'dark' : 'light');
     } catch {}
-  }, [darkMode]);  useEffect(() => {
+  }, [darkMode]);
+  useEffect(() => {
     const spot = getSpotlightDirect();
     if (spot?.daily) setDailyHadith(spot.daily);
     if (Array.isArray(spot?.featured) && spot.featured.length > 0) {
@@ -231,12 +245,14 @@ const NARRATOR_SUGGESTIONS = [
         setSearching(false);
 
         if (submittedQuery.trim().length >= 2) {
-          const matchedSections = data.results
+          const matchedSections = (Array.isArray(data.results) ? data.results : [])
             .map((r) => r.sectionNameTr ?? r.sectionName ?? '')
             .filter(Boolean);
-          setRecentSearches((prev) =>
-            enrichRecentSearchEntry(prev, submittedQuery, matchedSections, data.total),
-          );
+          setRecentSearches((prev) => {
+            const safePrev = Array.isArray(prev) ? prev : [];
+            const next = enrichRecentSearchEntry(safePrev, submittedQuery, matchedSections, data.total);
+            return Array.isArray(next) ? next : safePrev;
+          });
         }
         setBookStats(getBooksStatsDirect());
       })
@@ -258,17 +274,22 @@ const NARRATOR_SUGGESTIONS = [
     searchMode,
     sortMode,
     page,
-  ]);  const bookmarkedIds = useMemo(
-    () => new Set(savedEntries.map((entry) => entry.hadith.id)),
-    [savedEntries],
+  ]);
+  const safeSavedEntries = Array.isArray(savedEntries) ? savedEntries : [];
+  const safeRecentSearches = Array.isArray(recentSearches) ? recentSearches : [];
+
+  const bookmarkedIds = useMemo(
+    () => new Set(safeSavedEntries.map((entry) => entry.hadith.id)),
+    [safeSavedEntries],
   );
 
   const handleToggleBookmark = useCallback((hadith: HadithRecord) => {
     setSavedEntries((prev) => {
-      const exists = prev.some((e) => e.hadith.id === hadith.id);
+      const list = Array.isArray(prev) ? prev : [];
+      const exists = list.some((e) => e.hadith.id === hadith.id);
       const next = exists
-        ? prev.filter((e) => e.hadith.id !== hadith.id)
-        : [{ hadith, savedAt: new Date().toISOString(), note: '' }, ...prev];
+        ? list.filter((e) => e.hadith.id !== hadith.id)
+        : [{ hadith, savedAt: new Date().toISOString(), note: '' }, ...list];
       persistSavedHadiths(next);
       return next;
     });
@@ -276,11 +297,12 @@ const NARRATOR_SUGGESTIONS = [
 
   const handleSaveNote = useCallback((hadith: HadithRecord, note: string) => {
     setSavedEntries((prev) => {
-      const idx = prev.findIndex((e) => e.hadith.id === hadith.id);
+      const list = Array.isArray(prev) ? prev : [];
+      const idx = list.findIndex((e) => e.hadith.id === hadith.id);
       const next =
         idx >= 0
-          ? prev.map((e, i) => (i === idx ? { ...e, hadith, note } : e))
-          : [{ hadith, savedAt: new Date().toISOString(), note }, ...prev];
+          ? list.map((e, i) => (i === idx ? { ...e, hadith, note } : e))
+          : [{ hadith, savedAt: new Date().toISOString(), note }, ...list];
       persistSavedHadiths(next);
       return next;
     });
@@ -288,7 +310,8 @@ const NARRATOR_SUGGESTIONS = [
 
   const handleRemoveBookmark = useCallback((hadithId: string) => {
     setSavedEntries((prev) => {
-      const next = prev.filter((e) => e.hadith.id !== hadithId);
+      const list = Array.isArray(prev) ? prev : [];
+      const next = list.filter((e) => e.hadith.id !== hadithId);
       persistSavedHadiths(next);
       return next;
     });
@@ -302,7 +325,11 @@ const NARRATOR_SUGGESTIONS = [
     setSubmittedQuery(cleaned);
     setSubmittedNarrator(cleanedNarrator);
     if (cleaned.length >= 2) {
-      setRecentSearches((prev) => addRecentSearchEntry(prev, cleaned, selectedBook));
+      setRecentSearches((prev) => {
+        const list = Array.isArray(prev) ? prev : [];
+        const next = addRecentSearchEntry(list, cleaned, selectedBook);
+        return Array.isArray(next) ? next : list;
+      });
     }
   };
 
@@ -314,17 +341,26 @@ const NARRATOR_SUGGESTIONS = [
     setSubmittedQuery(cleaned);
     setPage(1);
     if (cleaned.length >= 2) {
-      setRecentSearches((prev) => addRecentSearchEntry(prev, cleaned, book));
+      setRecentSearches((prev) => {
+        const list = Array.isArray(prev) ? prev : [];
+        const next = addRecentSearchEntry(list, cleaned, book);
+        return Array.isArray(next) ? next : list;
+      });
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleRemoveRecentSearch = useCallback((query: string) => {
-    setRecentSearches((prev) => removeRecentSearchEntry(prev, query));
+    setRecentSearches((prev) => {
+      const list = Array.isArray(prev) ? prev : [];
+      const next = removeRecentSearchEntry(list, query);
+      return Array.isArray(next) ? next : [];
+    });
   }, []);
 
   const handleClearRecentSearches = useCallback(() => {
-    setRecentSearches(clearAllRecentSearches());
+    const cleared = clearAllRecentSearches();
+    setRecentSearches(Array.isArray(cleared) ? cleared : []);
   }, []);
 
   const handleSearchInBook = (bookId: BookId) => {
@@ -363,24 +399,25 @@ const NARRATOR_SUGGESTIONS = [
 
   const topicRecommendation = useMemo(
     () =>
-      analyzeRecentSearchesForTopics(recentSearches, {
+      analyzeRecentSearchesForTopics(safeRecentSearches, {
         activeQuery: submittedQuery || undefined,
         limit: 6,
         categoryCounts: categoryCountMap,
       }),
-    [recentSearches, submittedQuery, categoryCountMap],
+    [safeRecentSearches, submittedQuery, categoryCountMap],
   );
 
   const currentSavedNote = detailTarget
-    ? (savedEntries.find(
+    ? (safeSavedEntries.find(
         (e) => e.hadith.id === `${detailTarget.bookId}:${detailTarget.hadithNumber}`,
       )?.note ?? '')
-    : '';  return (
+    : '';
+  return (
     <div className="flex min-h-screen flex-col bg-[#FAF8F4] text-[#1C1917] dark:bg-[#141311] dark:text-[#EDEAE4]">
       <Header
         activeTab={activeTab}
         onSelectTab={setActiveTab}
-        bookmarkCount={savedEntries.length}
+        bookmarkCount={safeSavedEntries.length}
         onOpenQuickLookup={() => setQuickLookupOpen(true)}
       />
 
@@ -433,7 +470,7 @@ const NARRATOR_SUGGESTIONS = [
           />
         ) : activeTab === 'bookmarks' ? (
           <BookmarksView
-            entries={savedEntries}
+            entries={safeSavedEntries}
             onOpenDetail={(h) => setDetailTarget({ bookId: h.bookId, hadithNumber: h.hadithNumber, initialHadith: h })}
             onRemoveBookmark={handleRemoveBookmark}
             onShare={setShareTarget}
@@ -600,7 +637,8 @@ const NARRATOR_SUGGESTIONS = [
                   </div>
                 </div>
               </form>
-            </section>            <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
+            </section>
+            <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
               <aside className="space-y-8 lg:col-span-3">
                 <div>
                   <div className="mb-3 flex items-baseline justify-between">
@@ -702,7 +740,7 @@ const NARRATOR_SUGGESTIONS = [
                     {submittedQuery.trim().length >= 2 && topicRecommendation.isPersonalized ? (
                       <RecommendedTopicsSection
                         recommendation={topicRecommendation}
-                        recentSearches={recentSearches}
+                        recentSearches={safeRecentSearches}
                         variant="compact"
                         onOpenTopicCategory={handleOpenRecommendedTopic}
                         onRunSearchQuery={(q) => triggerQuery(q, 'all')}
@@ -801,10 +839,10 @@ const NARRATOR_SUGGESTIONS = [
                   </section>
                 ) : (
                   <div className="space-y-10">
-                    {recentSearches.length > 0 ? (
+                    {safeRecentSearches.length > 0 ? (
                       <RecommendedTopicsSection
                         recommendation={topicRecommendation}
-                        recentSearches={recentSearches}
+                        recentSearches={safeRecentSearches}
                         variant="discovery"
                         onOpenTopicCategory={handleOpenRecommendedTopic}
                         onRunSearchQuery={(q) => triggerQuery(q, 'all')}
@@ -855,10 +893,10 @@ const NARRATOR_SUGGESTIONS = [
                       </div>
                     </section>
 
-                    {recentSearches.length === 0 ? (
+                    {safeRecentSearches.length === 0 ? (
                       <RecommendedTopicsSection
                         recommendation={topicRecommendation}
-                        recentSearches={recentSearches}
+                        recentSearches={safeRecentSearches}
                         variant="discovery"
                         onOpenTopicCategory={handleOpenRecommendedTopic}
                         onRunSearchQuery={(q) => triggerQuery(q, 'all')}
