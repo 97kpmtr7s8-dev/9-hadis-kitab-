@@ -345,3 +345,247 @@ export function installClientApiInterceptor(): void {
     }
   };
 }
+export async function getCategoriesDirect() {
+  const origFetch = window.fetch.bind(window);
+  await Promise.all(ALL_BOOKS.map((id) => loadBook(origFetch, id)));
+  const mc = new Map<string, number>();
+  const sc = new Map<string, number>();
+  let tot = 0;
+  let cls = 0;
+
+  for (const b of KUTUBI_TISA_BOOKS) {
+    for (const it of bookIndices.get(b.id)?.items ?? []) {
+      tot += 1;
+      const hits = classifyHadithRecord(
+        it.record,
+        it.normText,
+        b.id === 'ahmad' ? '' : it.normSection,
+      );
+      if (!hits.length) continue;
+      cls += 1;
+      const seen = new Set<string>();
+      for (const h of hits) {
+        sc.set(h.subCategoryId, (sc.get(h.subCategoryId) ?? 0) + 1);
+        if (!seen.has(h.mainCategoryId)) {
+          seen.add(h.mainCategoryId);
+          mc.set(h.mainCategoryId, (mc.get(h.mainCategoryId) ?? 0) + 1);
+        }
+      }
+    }
+  }
+
+  return {
+    totalIndexedHadiths: tot,
+    totalClassifiedHadiths: cls,
+    categories: HADITH_TAXONOMY.map((m) => ({
+      id: m.id,
+      order: m.order,
+      title: m.title,
+      arabicTitle: m.arabicTitle,
+      description: m.description,
+      count: mc.get(m.id) ?? 0,
+      subCategories: m.subCategories.map((s) => ({
+        id: s.id,
+        parentId: s.parentId,
+        title: s.title,
+        arabicTitle: s.arabicTitle,
+        description: s.description,
+        count: sc.get(s.id) ?? 0,
+      })),
+    })),
+  };
+}
+
+export async function getCategoryHadithsDirect(params: {
+  categoryId: string;
+  subId?: string;
+  bookFilter?: string;
+  page?: number;
+  pageSize?: number;
+}) {
+  const origFetch = window.fetch.bind(window);
+  const mainDef = MAIN_CATEGORIES_BY_ID[params.categoryId];
+  if (!mainDef) throw new Error('Kategori bulunamadı.');
+  const subDef = params.subId ? SUBCATEGORIES_BY_ID[params.subId] : undefined;
+
+  await Promise.all(ALL_BOOKS.map((id) => loadBook(origFetch, id)));
+  const matched: Array<{
+    record: HadithRecord;
+    score: number;
+    matchedBy: any;
+    subs: string[];
+  }> = [];
+  const bookCounts: Record<string, number> = {};
+
+  for (const b of KUTUBI_TISA_BOOKS) {
+    bookCounts[b.id] = 0;
+    for (const it of bookIndices.get(b.id)?.items ?? []) {
+      const hits = classifyHadithRecord(
+        it.record,
+        it.normText,
+        b.id === 'ahmad' ? '' : it.normSection,
+      );
+      const rel = subDef
+        ? hits.filter((h) => h.subCategoryId === subDef.id)
+        : hits.filter((h) => h.mainCategoryId === mainDef.id);
+      if (!rel.length) continue;
+      bookCounts[b.id] += 1;
+      if (!params.bookFilter || params.bookFilter === 'all' || params.bookFilter === b.id) {
+        matched.push({
+          record: it.record,
+          score: Math.max(...rel.map((r) => r.score)),
+          matchedBy: rel[0].matchedBy,
+          subs: hits.map((h) => h.subCategoryId),
+        });
+      }
+    }
+  }
+
+  matched.sort((a, b) => b.score - a.score);
+  const page = Math.max(1, params.page ?? 1);
+  const pageSize = Math.min(40, Math.max(5, params.pageSize ?? 15));
+  const total = matched.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const safePage = Math.min(page, totalPages);
+
+  return {
+    category: mainDef,
+    subCategory: subDef,
+    total,
+    page: safePage,
+    pageSize,
+    totalPages,
+    tookMs: 5,
+    bookCounts,
+    results: matched
+      .slice((safePage - 1) * pageSize, safePage * pageSize)
+      .map((m) => ({
+        ...m.record,
+        classificationScore: m.score,
+        matchedBy: m.matchedBy,
+        matchedSubCategories: m.subs,
+      })),
+  };
+}
+export async function getCategoriesDirect() {
+  const origFetch = window.fetch.bind(window);
+  await Promise.all(ALL_BOOKS.map((id) => loadBook(origFetch, id)));
+  const mc = new Map<string, number>();
+  const sc = new Map<string, number>();
+  let tot = 0;
+  let cls = 0;
+
+  for (const b of KUTUBI_TISA_BOOKS) {
+    for (const it of bookIndices.get(b.id)?.items ?? []) {
+      tot += 1;
+      const hits = classifyHadithRecord(
+        it.record,
+        it.normText,
+        b.id === 'ahmad' ? '' : it.normSection,
+      );
+      if (!hits.length) continue;
+      cls += 1;
+      const seen = new Set<string>();
+      for (const h of hits) {
+        sc.set(h.subCategoryId, (sc.get(h.subCategoryId) ?? 0) + 1);
+        if (!seen.has(h.mainCategoryId)) {
+          seen.add(h.mainCategoryId);
+          mc.set(h.mainCategoryId, (mc.get(h.mainCategoryId) ?? 0) + 1);
+        }
+      }
+    }
+  }
+
+  return {
+    totalIndexedHadiths: tot,
+    totalClassifiedHadiths: cls,
+    categories: HADITH_TAXONOMY.map((m) => ({
+      id: m.id,
+      order: m.order,
+      title: m.title,
+      arabicTitle: m.arabicTitle,
+      description: m.description,
+      count: mc.get(m.id) ?? 0,
+      subCategories: m.subCategories.map((s) => ({
+        id: s.id,
+        parentId: s.parentId,
+        title: s.title,
+        arabicTitle: s.arabicTitle,
+        description: s.description,
+        count: sc.get(s.id) ?? 0,
+      })),
+    })),
+  };
+}
+
+export async function getCategoryHadithsDirect(params: {
+  categoryId: string;
+  subId?: string;
+  bookFilter?: string;
+  page?: number;
+  pageSize?: number;
+}) {
+  const origFetch = window.fetch.bind(window);
+  const mainDef = MAIN_CATEGORIES_BY_ID[params.categoryId];
+  if (!mainDef) throw new Error('Kategori bulunamadı.');
+  const subDef = params.subId ? SUBCATEGORIES_BY_ID[params.subId] : undefined;
+
+  await Promise.all(ALL_BOOKS.map((id) => loadBook(origFetch, id)));
+  const matched: Array<{
+    record: HadithRecord;
+    score: number;
+    matchedBy: any;
+    subs: string[];
+  }> = [];
+  const bookCounts: Record<string, number> = {};
+
+  for (const b of KUTUBI_TISA_BOOKS) {
+    bookCounts[b.id] = 0;
+    for (const it of bookIndices.get(b.id)?.items ?? []) {
+      const hits = classifyHadithRecord(
+        it.record,
+        it.normText,
+        b.id === 'ahmad' ? '' : it.normSection,
+      );
+      const rel = subDef
+        ? hits.filter((h) => h.subCategoryId === subDef.id)
+        : hits.filter((h) => h.mainCategoryId === mainDef.id);
+      if (!rel.length) continue;
+      bookCounts[b.id] += 1;
+      if (!params.bookFilter || params.bookFilter === 'all' || params.bookFilter === b.id) {
+        matched.push({
+          record: it.record,
+          score: Math.max(...rel.map((r) => r.score)),
+          matchedBy: rel[0].matchedBy,
+          subs: hits.map((h) => h.subCategoryId),
+        });
+      }
+    }
+  }
+
+  matched.sort((a, b) => b.score - a.score);
+  const page = Math.max(1, params.page ?? 1);
+  const pageSize = Math.min(40, Math.max(5, params.pageSize ?? 15));
+  const total = matched.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const safePage = Math.min(page, totalPages);
+
+  return {
+    category: mainDef,
+    subCategory: subDef,
+    total,
+    page: safePage,
+    pageSize,
+    totalPages,
+    tookMs: 5,
+    bookCounts,
+    results: matched
+      .slice((safePage - 1) * pageSize, safePage * pageSize)
+      .map((m) => ({
+        ...m.record,
+        classificationScore: m.score,
+        matchedBy: m.matchedBy,
+        matchedSubCategories: m.subs,
+      })),
+  };
+}
