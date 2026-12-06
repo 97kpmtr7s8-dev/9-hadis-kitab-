@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { ArrowRight, BookOpen, ChevronDown, ChevronRight } from 'lucide-react';
+import { BOOKS_BY_ID } from '../data/booksMeta.ts';
 import type { BookId, HadithRecord, SourceGroupedSearchBucket } from '../types/hadith.ts';
 import { HadithCard } from './HadithCard.tsx';
 
@@ -26,7 +27,36 @@ export const SourceGroupedSearchResults: React.FC<SourceGroupedSearchResultsProp
   onShare,
   onInspectBookAll,
 }) => {
-  const [collapsedBooks, setCollapsedBooks] = useState<Set<BookId>>(() => new Set());
+  const [collapsedBooks, setCollapsedBooks] = useState(() => new Set() as Set<BookId>);
+
+  const normalizedGroups = (Array.isArray(groups) ? groups : []).map((raw: any, index: number) => {
+    const bookId = (raw.bookId ?? 'bukhari') as BookId;
+    const meta = BOOKS_BY_ID[bookId];
+    const items: HadithRecord[] = Array.isArray(raw.items)
+      ? raw.items
+      : Array.isArray(raw.results)
+        ? raw.results
+        : [];
+    const totalCount =
+      typeof raw.totalCount === 'number'
+        ? raw.totalCount
+        : typeof raw.count === 'number'
+          ? raw.count
+          : items.length;
+
+    return {
+      bookId,
+      order: raw.order ?? meta?.order ?? index + 1,
+      bookTitle: raw.bookTitle ?? meta?.title ?? bookId,
+      bookShortTitle: raw.bookShortTitle ?? meta?.shortTitle ?? raw.bookTitle ?? bookId,
+      arabicTitle: raw.arabicTitle ?? meta?.arabicTitle ?? '',
+      author: raw.author ?? meta?.author ?? '',
+      category: raw.category ?? meta?.category ?? '',
+      totalCount,
+      items,
+      hasMore: typeof raw.hasMore === 'boolean' ? raw.hasMore : totalCount > items.length,
+    };
+  });
 
   const toggleGroup = (bookId: BookId) => {
     setCollapsedBooks((prev) => {
@@ -40,13 +70,13 @@ export const SourceGroupedSearchResults: React.FC<SourceGroupedSearchResultsProp
     });
   };
 
-  const allCollapsed = groups.length > 0 && collapsedBooks.size >= groups.length;
+  const allCollapsed = normalizedGroups.length > 0 && collapsedBooks.size >= normalizedGroups.length;
 
   const handleToggleAll = () => {
     if (allCollapsed) {
-      setCollapsedBooks(new Set());
+      setCollapsedBooks(new Set() as Set<BookId>);
     } else {
-      setCollapsedBooks(new Set(groups.map((g) => g.bookId)));
+      setCollapsedBooks(new Set(normalizedGroups.map((g) => g.bookId)));
     }
   };
 
@@ -73,12 +103,12 @@ export const SourceGroupedSearchResults: React.FC<SourceGroupedSearchResultsProp
             <span>
               Kaynak Bazlı Dağılım{' '}
               <span className="tabular-nums text-stone-500 dark:text-stone-400">
-                ({groups.length} kaynak eserde eşleşme)
+                ({normalizedGroups.length} kaynak eserde eşleşme)
               </span>
             </span>
           </div>
 
-          {groups.length > 1 ? (
+          {normalizedGroups.length > 1 ? (
             <button
               type="button"
               onClick={handleToggleAll}
@@ -90,7 +120,7 @@ export const SourceGroupedSearchResults: React.FC<SourceGroupedSearchResultsProp
         </div>
 
         <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
-          {groups.map((group, idx) => (
+          {normalizedGroups.map((group, idx) => (
             <React.Fragment key={group.bookId}>
               <button
                 type="button"
@@ -102,7 +132,7 @@ export const SourceGroupedSearchResults: React.FC<SourceGroupedSearchResultsProp
                   ({group.totalCount.toLocaleString('tr-TR')})
                 </span>
               </button>
-              {idx < groups.length - 1 ? (
+              {idx < normalizedGroups.length - 1 ? (
                 <span aria-hidden="true" className="text-stone-300 dark:text-stone-700">
                   ·
                 </span>
@@ -113,7 +143,7 @@ export const SourceGroupedSearchResults: React.FC<SourceGroupedSearchResultsProp
       </div>
 
       {/* Grouped Source Sections */}
-      {groups.map((group) => {
+      {normalizedGroups.map((group) => {
         const isCollapsed = collapsedBooks.has(group.bookId);
 
         return (
