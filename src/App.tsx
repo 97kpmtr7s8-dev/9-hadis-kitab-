@@ -99,8 +99,8 @@ function KutubiTisaApp() {
     toggleGlobalMemorizationMode,
     totalCompletedHadiths,
   } = useMemorization();
-  const [activeTab, setActiveTab] = useState<ActiveTab>('search');
-  const [darkMode, setDarkMode] = useState<boolean>(() => {
+  const [activeTab, setActiveTab] = useState('search' as ActiveTab);
+  const [darkMode, setDarkMode] = useState(() => {
     try {
       return window.localStorage.getItem('kutubi_tisa_theme') === 'dark';
     } catch {
@@ -113,28 +113,28 @@ function KutubiTisaApp() {
   const [narratorInput, setNarratorInput] = useState('');
   const [submittedNarrator, setSubmittedNarrator] = useState('');
   const [selectedTopic, setSelectedTopic] = useState('');
-  const [selectedBook, setSelectedBook] = useState<BookId | 'all'>('all');
-  const [searchMode, setSearchMode] = useState<SearchMode>('all');
-  const [sortMode, setSortMode] = useState<SortMode>('relevance');
-  const [resultLayout, setResultLayout] = useState<ResultLayoutMode>('grouped');
+  const [selectedBook, setSelectedBook] = useState('all' as BookId | 'all');
+  const [searchMode, setSearchMode] = useState('all' as SearchMode);
+  const [sortMode, setSortMode] = useState('relevance' as SortMode);
+  const [resultLayout, setResultLayout] = useState('grouped' as ResultLayoutMode);
   const [page, setPage] = useState(1);
 
-  const [searchData, setSearchData] = useState<SearchResponse | null>(null);
+  const [searchData, setSearchData] = useState(null as SearchResponse | null);
   const [searching, setSearching] = useState(false);
-  const [searchError, setSearchError] = useState<string | null>(null);
-  const [bookStats, setBookStats] = useState<BookStats[]>([]);
-  const [dailyHadith, setDailyHadith] = useState<HadithRecord>(SPOTLIGHT_HADITHS[0]);
-  const [featuredHadiths, setFeaturedHadiths] = useState<HadithRecord[]>(SPOTLIGHT_HADITHS);
+  const [searchError, setSearchError] = useState(null as string | null);
+  const [bookStats, setBookStats] = useState([] as BookStats[]);
+  const [dailyHadith, setDailyHadith] = useState(SPOTLIGHT_HADITHS[0] as HadithRecord);
+  const [featuredHadiths, setFeaturedHadiths] = useState(SPOTLIGHT_HADITHS as HadithRecord[]);
 
-  const [detailTarget, setDetailTarget] = useState<{
+  const [detailTarget, setDetailTarget] = useState(null as {
     bookId: BookId;
     hadithNumber: number;
     initialHadith?: HadithRecord;
     focusSection?: 'isnad' | 'sharh';
-  } | null>(null);
-  const [comparisonAnchor, setComparisonAnchor] = useState<ComparisonAnchor | null>(null);
+  } | null);
+  const [comparisonAnchor, setComparisonAnchor] = useState(null as ComparisonAnchor | null);
   const [quickLookupOpen, setQuickLookupOpen] = useState(false);
-  const [shareTarget, setShareTarget] = useState<HadithRecord | null>(null);
+  const [shareTarget, setShareTarget] = useState(null as HadithRecord | null);
 
   const handleCompareHadith = useCallback((hadith: HadithRecord) => {
     setComparisonAnchor({
@@ -146,29 +146,27 @@ function KutubiTisaApp() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
-  const [savedEntries, setSavedEntries] = useState<SavedHadithEntry[]>(() => {
+  const [savedEntries, setSavedEntries] = useState(() => {
     try {
       const res = loadSavedHadiths();
-      return Array.isArray(res) ? res : [];
+      return Array.isArray(res) ? res : ([] as SavedHadithEntry[]);
     } catch {
-      return [];
+      return [] as SavedHadithEntry[];
     }
   });
-  const [recentSearches, setRecentSearches] = useState<RecentSearchEntry[]>(() => {
+  const [recentSearches, setRecentSearches] = useState(() => {
     try {
       const res = loadRecentSearches();
-      return Array.isArray(res) ? res : [];
+      return Array.isArray(res) ? res : ([] as RecentSearchEntry[]);
     } catch {
-      return [];
+      return [] as RecentSearchEntry[];
     }
   });
-  const [categoryCountMap, setCategoryCountMap] = useState>(
-  () => new Map()
-);
-  const [topicInitialSelection, setTopicInitialSelection] = useState<{
+  const [categoryCountMap, setCategoryCountMap] = useState(() => new Map() as Map<string, number>);
+  const [topicInitialSelection, setTopicInitialSelection] = useState(null as {
     mainId: string;
     subId: string | null;
-  } | null>(null);
+  } | null);
 
   const handleOpenRecommendedTopic = useCallback((mainId: string, subId: string) => {
     setTopicInitialSelection({ mainId, subId });
@@ -180,7 +178,7 @@ function KutubiTisaApp() {
     setTopicInitialSelection(null);
   }, []);
 
-  const searchInputRef = useRef<HTMLInputElement>(null);
+  const searchInputRef = useRef(null as HTMLInputElement | null);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -203,7 +201,7 @@ function KutubiTisaApp() {
     getCategoriesDirect()
       .then((data) => {
         if (!data?.categories) return;
-        const map = new Map<string, number>();
+        const map = new Map() as Map<string, number>;
         for (const cat of data.categories) {
           map.set(cat.id, cat.count);
           for (const sub of cat.subCategories) {
@@ -218,7 +216,7 @@ function KutubiTisaApp() {
   }, []);
 
   const hasActiveSearchCriteria = Boolean(
-    submittedQuery || submittedNarrator || selectedTopic || selectedBook !== 'all',
+    submittedQuery || submittedNarrator || selectedTopic || selectedBook !== 'all'
   );
 
   useEffect(() => {
@@ -280,7 +278,7 @@ function KutubiTisaApp() {
 
   const bookmarkedIds = useMemo(
     () => new Set(safeSavedEntries.map((entry) => entry.hadith.id)),
-    [safeSavedEntries],
+    [safeSavedEntries]
   );
 
   const handleToggleBookmark = useCallback((hadith: HadithRecord) => {
@@ -393,7 +391,7 @@ function KutubiTisaApp() {
 
   const totalIndexedHadiths = useMemo(
     () => bookStats.reduce((sum, s) => sum + s.indexedCount, 0),
-    [bookStats],
+    [bookStats]
   );
   const statsMap = useMemo(() => new Map(bookStats.map((s) => [s.id, s])), [bookStats]);
 
@@ -404,12 +402,12 @@ function KutubiTisaApp() {
         limit: 6,
         categoryCounts: categoryCountMap,
       }),
-    [safeRecentSearches, submittedQuery, categoryCountMap],
+    [safeRecentSearches, submittedQuery, categoryCountMap]
   );
 
   const currentSavedNote = detailTarget
     ? (safeSavedEntries.find(
-        (e) => e.hadith.id === `${detailTarget.bookId}:${detailTarget.hadithNumber}`,
+        (e) => e.hadith.id === `${detailTarget.bookId}:${detailTarget.hadithNumber}`
       )?.note ?? '')
     : '';
   return (
