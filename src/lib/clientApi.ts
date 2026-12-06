@@ -1,4 +1,3 @@
-
 import {
   AHMAD_CHAPTERS,
   BOOKS_BY_ID,
@@ -190,13 +189,16 @@ async function getJson(origFetch: typeof window.fetch, urls: string[]): Promise<
   return p;
 }
 
-function jsonRes(payload: unknown, status = 200): Response {
-  const body = JSON.stringify(payload);
-  return {
-    ok: status >= 200 && status < 300, status, statusText: status === 200 ? 'OK' : 'Error',
-    headers: { get: (n: string) => (n.toLowerCase() === 'content-type' ? 'application/json' : null) },
-    json: async () => JSON.parse(body), text: async () => body, clone: () => jsonRes(payload, status),
-  } as unknown as Response;
+export function getSpotlightDirect() {
+  const idx = Math.floor(Date.now() / 86400000) % SPOTLIGHT_HADITHS.length;
+  return { daily: SPOTLIGHT_HADITHS[idx], featured: SPOTLIGHT_HADITHS };
+}
+
+export function getBooksStatsDirect(): BookStats[] {
+  return KUTUBI_TISA_BOOKS.map((b) => {
+    const idx = bookIndices.get(b.id);
+    return { id: b.id, indexedCount: idx?.items.length ?? 0, sectionCount: idx?.sections.length ?? defaultSections(b.id).length, loaded: Boolean(idx?.loaded), coverage: b.coverage };
+  });
 }
 
 export async function getBookSectionsDirect(bookId: BookId) {
@@ -281,29 +283,57 @@ export async function getHadithDetailDirect(bookId: BookId, num: number) {
   return { hadith: { ...found.record, textAr }, book: BOOKS_BY_ID[bookId], prevNumber: pos > 0 ? idx.items[pos - 1].record.hadithNumber : null, nextNumber: pos >= 0 && pos < idx.items.length - 1 ? idx.items[pos + 1].record.hadithNumber : null };
 }
 
-export async function searchHadithsDirect(rawQ: string, page = 1, pageSize = 15, booksParam = 'all') {
-  const origFetch = window.fetch.bind(window);
+export async function searchHadithsDirect(
+  rawQ: string, page = 1, pageSize = 15, booksParam = 'all',
+  options?: { mode?: 'all' | 'exact' | 'number'; sort?: 'relevance' | 'number'; narrator?: string; topic?: string; perBookLimit?: number },
+) {
+  const startedAt = Date.now(), origFetch = window.fetch.bind(window);
   const activeBooks: BookId[] = booksParam === 'all' || !booksParam ? ALL_BOOKS : (booksParam.split(',').filter((id) => id in BOOKS_BY_ID) as BookId[]);
-  const loaded = await Promise.all(activeBooks.map((id) => loadBook(origFetch, id)));
-  const nq = norm(rawQ), tokens = nq.split(' ').filter((t) => t.length >= 2), isNum = /^\d{1,5}$/.test(nq);
-  const bookCounts: Record<string, number> = {}, allScored: HadithRecord[] = [], groupedBySource: any[] = [];
+  const nq = norm(rawQ);
+  const refMatch = nq.match(/^(?:sahih\s*i\s*|sunen\s*i\s*|camiu\s*t\s*|musned\s*i\s*|imam\s*)?(buhari|bukhari|muslim|ebu\s*davud|abudawud|tirmizi|nesai|ibn\s*mace|ibnmajah|malik|muvatta|ahmed|musned|darimi)\s+(\d{1,5})$/);
+  const aliasMap: Record<string, BookId> = { buhari: 'bukhari', bukhari: 'bukhari', muslim: 'muslim', 'ebu davud': 'abudawud', abudawud: 'abudawud', tirmizi: 'tirmidhi', nesai: 'nasai', 'ibn mace': 'ibnmajah', ibnmajah: 'ibnmajah', malik: 'malik', muvatta: 'malik', ahmed: 'ahmad', musned: 'ahmad', darimi: 'darimi' };
+  const parsedBook = refMatch ? aliasMap[refMatch[1].replace(/\s+/g, ' ')] : undefined;
+  const parsedNum = refMatch ? Number(refMatch[2]) : /^\d{1,5}$/.test(nq) ? Number(nq) : undefined;
+  const loaded = await Promise.all((parsedBook ? [parsedBook] : activeBooks).map((id) => loadBook(origFetch, id)));
+  const mode = options?.mode ?? 'all', sort = options?.sort ?? 'relevance', perBookLimit = options?.perBookLimit ?? 5;
+  const normNar = norm(options?.narrator ?? ''), topicId = (options?.topic ?? '').trim();
+  const tokens = nq.split(' ').filter((t) => t.length >= 2);
+  const bookCounts: Record<string, number> = {};
+  for (const b of KUTUBI_TISA_BOOKS) bookCounts[b.id] = 0;
+  const allScored: Array<{ record: HadithRecord; score: number }> = [], groupedBySource: any[] = [];
+
   for (const idx of loaded) {
-    const meta = BOOKS_BY_ID[idx.id], hits: HadithRecord[] = [];
+    const meta = BOOKS_BY_ID[idx.id], matches: Array<{ record: HadithRecord; score: number }> = [];
     for (const it of idx.items) {
-      if (!nq) hits.push(it.record);
-      else if (isNum && (it.record.hadithNumber === Number(nq) || Number(it.record.arabicNumber) === Number(nq))) hits.push(it.record);
-      else if (tokens.length > 0 && tokens.every((t) => it.normText.includes(t))) hits.push(it.record);
+      if (normNar && !it.normText.includes(normNar)) continue;
+      if (topicId) {
+        const hits = classifyHadithRecord(it.record, it.normText, idx.id === 'ahmad' ? '' : it.normSection);
+        if (!hits.some((h) => h.mainCategoryId === topicId || h.subCategoryId === topicId)) continue;
+      }
+      let score = 0;
+      if (!nq) score = 1;
+      else if (mode === 'number' || parsedNum !== undefined) {
+        const tNum = parsedNum ?? Number(nq);
+        if (it.record.hadithNumber === tNum || Number(it.record.arabicNumber) === tNum) score = 100;
+      } else if (mode === 'exact') {
+        if (it.normText.includes(nq)) score = 50;
+      } else if (tokens.length > 0) {
+        let cnt = 0;
+        for (const t of tokens) if (it.normText.includes(t)) cnt += 1;
+        if (cnt === tokens.length) score = 20 + cnt * 5 + (it.normText.includes(nq) ? 15 : 0);
+      }
+      if (score > 0) matches.push({ record: it.record, score });
     }
-    bookCounts[idx.id] = hits.length;
-    if (hits.length > 0) {
-      allScored.push(...hits);
-      groupedBySource.push({ bookId: idx.id, bookTitle: meta.title, citationPrefix: meta.citationPrefix, totalMatches: hits.length, results: hits.slice(0, 5) });
+    if (sort === 'number') matches.sort((a, b) => a.record.hadithNumber - b.record.hadithNumber);
+    else matches.sort((a, b) => b.score - a.score || a.record.hadithNumber - b.record.hadithNumber);
+    bookCounts[idx.id] = matches.length;
+    if (matches.length > 0) {
+      allScored.push(...matches);
+      groupedBySource.push({ bookId: idx.id, bookTitle: meta.title, citationPrefix: meta.citationPrefix, totalMatches: matches.length, results: matches.slice(0, perBookLimit).map((m) => m.record) });
     }
   }
-  const total = allScored.length, totalPages = Math.max(1, Math.ceil(total / pageSize)), safePage = Math.min(page, totalPages);
-  return { query: rawQ, total, page: safePage, pageSize, totalPages, tookMs: 5, bookCounts, groupedBySource, results: allScored.slice((safePage - 1) * pageSize, safePage * pageSize) };
-}
-
+  if (sort === 'number') allScored.sort((a, b) => BOOKS_BY_ID[a.record.bookId].order - BOOKS_BY_ID[b.record.bookId].order || a.record.hadithNumber - b.record.hadithNumber);
+  else allScored.sort((a, b) => b.score - a.score || BOOKS_BY_I
 const STOP_WORDS = new Set(['ve', 'ile', 'bir', 'bu', 'su', 'o', 'da', 'de', 'ki', 'mi', 'mu', 'icin', 'gibi', 'kadar', 'daha', 'en', 'her', 'hic', 'cok', 'az', 'var', 'yok', 'olan', 'olarak', 'oldu', 'olur', 'dedi', 'buyurdu', 'resulullah', 'allah', 'hz', 'rivayet', 'gore', 'bize', 'onun', 'ona', 'onu']);
 
 export async function getHadithVariantsDirect(bookId: BookId, hadithNumber: number, includeSameBook = false) {
@@ -336,213 +366,4 @@ export async function getHadithVariantsDirect(bookId: BookId, hadithNumber: numb
 const TOP_NARRATORS = [
   { id: 'abu-hurayrah', nameTr: 'Ebû Hüreyre (r.a.)', nameAr: 'أبو هريرة رضي الله عنه', group: 'muksirun', deathHijri: 'v. 58', roleNote: 'En çok hadis rivayet eden sahâbî; Suffe ashabından.', aliases: ['ebu hureyre', 'abu hurayrah', 'أبو هريرة', 'ابي هريرة'] },
   { id: 'ibn-umar', nameTr: 'Abdullah b. Ömer (r.a.)', nameAr: 'عبد الله بن عمر رضي الله عنهما', group: 'muksirun', deathHijri: 'v. 73', roleNote: 'Medine fıkhının ve sünnete bağlılığın öncü sahâbîsi.', aliases: ['ibn omer', 'abdullah b omer', 'ibn umar', 'ابن عمر', 'عبد الله بن عمر'] },
-  { id: 'anas', nameTr: 'Enes b. Mâlik (r.a.)', nameAr: 'أنس بن مالك رضي الله عنه', group: 'muksirun', deathHijri: 'v. 93', roleNote: 'On yıl boyunca Hz. Peygamber’in hizmetinde bulunan sahâbî.', aliases: ['enes b malik', 'enes', 'anas', 'أنس بن مالك', 'أنس'] },
-  { id: 'aisha', nameTr: 'Hz. Âişe (r.anhâ)', nameAr: 'عائشة أم المؤمنين رضي الله عنها', group: 'muksirun', deathHijri: 'v. 58', roleNote: 'Müminlerin annesi; fıkıh ve ev içi sünnetin en büyük râvîsi.', aliases: ['aise', 'aisha', 'عائشة'] },
-  { id: 'ibn-abbas', nameTr: 'Abdullah b. Abbâs (r.a.)', nameAr: 'عبد الله بن عباس رضي الله عنهما', group: 'muksirun', deathHijri: 'v. 68', roleNote: 'Tercümânü’l-Kur’ân ve Hibrü’l-Ümme lakaplı sahâbî.', aliases: ['ibn abbas', 'abdullah b abbas', 'ابن عباس', 'عبد الله بن عباس'] },
-  { id: 'jabir', nameTr: 'Câbir b. Abdullah (r.a.)', nameAr: 'جابر بن عبد الله رضي الله عنهما', group: 'muksirun', deathHijri: 'v. 78', roleNote: 'Mescid-i Nebevî’de ilim halkası kuran Medineli sahâbî.', aliases: ['cabir b abdullah', 'cabir', 'jabir', 'جابر بن عبد الله', 'جابر'] },
-  { id: 'abu-said', nameTr: 'Ebû Saîd el-Hudrî (r.a.)', nameAr: 'أبو سعيد الخدري رضي الله عنه', group: 'muksirun', deathHijri: 'v. 74', roleNote: 'Ensâr’ın önde gelen fakih ve müftü sahâbîlerinden.', aliases: ['ebu said', 'abu said', 'أبو سعيد', 'أبي سعيد'] },
-  { id: 'ibn-masud', nameTr: 'Abdullah b. Mes‘ûd (r.a.)', nameAr: 'عبد الله بن مسعود رضي الله عنه', group: 'diger', deathHijri: 'v. 32', roleNote: 'Kûfe fıkıh ve kıraat ekolünün kurucu sahâbîsi.', aliases: ['ibn mesud', 'abdullah b mesud', 'ibn masud', 'ابن مسعود', 'عبد الله بن مسعود'] },
-  { id: 'ali', nameTr: 'Ali b. Ebî Tâlib (r.a.)', nameAr: 'علي بن أبي طالب رضي الله عنه', group: 'hulefa', deathHijri: 'v. 40', roleNote: 'Dördüncü halife; yargı ve ilim derinliğiyle meşhur.', aliases: ['ali b ebi talib', 'hz ali', 'ali ibn abi talib', 'علي بن أبي طالب'] },
-  { id: 'umar', nameTr: 'Ömer b. el-Hattâb (r.a.)', nameAr: 'عمر بن الخطاب رضي الله عنه', group: 'hulefa', deathHijri: 'v. 23', roleNote: 'İkinci halife; niyet hadisi ve devlet hukuku rivayetleri.', aliases: ['omer b hattab', 'hz omer', 'umar ibn al khattab', 'عمر بن الخطاب'] },
-  { id: 'abu-bakr', nameTr: 'Ebû Bekir es-Sıddîk (r.a.)', nameAr: 'أبو بكر الصديق رضي الله عنه', group: 'hulefa', deathHijri: 'v. 13', roleNote: 'İlk halife; rivayette titizliğiyle tanınan sıddîk sahâbî.', aliases: ['ebu bekir', 'abu bakr', 'أبو بكر', 'أبي بكر'] },
-  { id: 'uthman', nameTr: 'Osmân b. Affân (r.a.)', nameAr: 'عثمان بن عفان رضي الله عنه', group: 'hulefa', deathHijri: 'v. 35', roleNote: 'Üçüncü halife; abdest ve Kur’ân hizmetleriyle meşhur.', aliases: ['osman b affan', 'hz osman', 'uthman', 'عثمان بن عفان'] },
-  { id: 'umm-salamah', nameTr: 'Ümmü Seleme (r.anhâ)', nameAr: 'أم سلمة رضي الله عنها', group: 'hanim', deathHijri: 'v. 62', roleNote: 'Müminlerin annesi; aile ve ibadet ahkâmında önemli râvî.', aliases: ['ummu seleme', 'umm salamah', 'أم سلمة'] },
-  { id: 'abu-musa', nameTr: 'Ebû Mûsâ el-Eş‘arî (r.a.)', nameAr: 'أبو موسى الأشعري رضي الله عنه', group: 'diger', deathHijri: 'v. 44', roleNote: 'Basra ve Kûfe’de ilim yayan kıraat ve fıkıh âlimi sahâbî.', aliases: ['ebu musa', 'abu musa', 'أبو موسى', 'أبي موسى'] },
-  { id: 'bara', nameTr: 'Berâ b. Âzib (r.a.)', nameAr: 'البراء بن عازب رضي الله عنهما', group: 'diger', deathHijri: 'v. 72', roleNote: 'Namaz ve gazveler hakkında çok sayıda rivayeti bulunan sahâbî.', aliases: ['bera b azib', 'bara', 'البراء بن عازب'] },
-  { id: 'abu-dharr', nameTr: 'Ebû Zer el-Gıfârî (r.a.)', nameAr: 'أبو ذر الغفاري رضي الله عنه', group: 'diger', deathHijri: 'v. 32', roleNote: 'Zühd, ahlak ve tevhid rivayetleriyle tanınan sahâbî.', aliases: ['ebu zer', 'abu dharr', 'أبو ذر', 'أبي ذر'] },
-];
-
-export async function getNarratorStatsDirect() {
-  const origFetch = window.fetch.bind(window);
-  await Promise.all(ALL_BOOKS.map((id) => loadBook(origFetch, id)));
-  const bookTotals: Record<string, number> = {}, bookAttributedTotals: Record<string, number> = {};
-  for (const b of KUTUBI_TISA_BOOKS) { bookTotals[b.id] = 0; bookAttributedTotals[b.id] = 0; }
-  const countsByNarrator = new Map<string, Record<string, number>>();
-  for (const n of TOP_NARRATORS) {
-    const rec: Record<string, number> = {};
-    for (const b of KUTUBI_TISA_BOOKS) rec[b.id] = 0;
-    countsByNarrator.set(n.id, rec);
-  }
-  let totalIndexedHadiths = 0, totalAttributedHadiths = 0;
-  for (const b of KUTUBI_TISA_BOOKS) {
-    const items = bookIndices.get(b.id)?.items ?? [];
-    bookTotals[b.id] = items.length;
-    totalIndexedHadiths += items.length;
-    for (const it of items) {
-      let matchedAny = false;
-      for (const n of TOP_NARRATORS) {
-        if (n.aliases.some((al) => it.normText.includes(al) || (it.record.textAr ?? '').includes(al))) {
-          countsByNarrator.get(n.id)![b.id] += 1;
-          matchedAny = true;
-        }
-      }
-      if (matchedAny) { bookAttributedTotals[b.id] += 1; totalAttributedHadiths += 1; }
-    }
-  }
-  const narrators = TOP_NARRATORS.map((n) => {
-    const byBook = countsByNarrator.get(n.id)!;
-    return { ...n, totalCount: Object.values(byBook).reduce((a, b) => a + b, 0), byBook };
-  }).sort((a, b) => b.totalCount - a.totalCount);
-  return { totalIndexedHadiths, totalAttributedHadiths, attributionCoveragePct: totalIndexedHadiths > 0 ? Math.round((totalAttributedHadiths / totalIndexedHadiths) * 1000) / 10 : 0, bookTotals, bookAttributedTotals, narrators };
-}
-
-export async function getNarratorHadithsDirect(narratorId: string, bookFilter: BookId | 'all' = 'all', page = 1, pageSize = 10) {
-  const origFetch = window.fetch.bind(window);
-  await Promise.all(ALL_BOOKS.map((id) => loadBook(origFetch, id)));
-  const def = TOP_NARRATORS.find((n) => n.id === narratorId) ?? TOP_NARRATORS[0];
-  const bookCounts: Record<string, number> = {}, allMatched: HadithRecord[] = [];
-  for (const b of KUTUBI_TISA_BOOKS) {
-    bookCounts[b.id] = 0;
-    for (const it of bookIndices.get(b.id)?.items ?? []) {
-      if (!def.aliases.some((al) => it.normText.includes(al) || (it.record.textAr ?? '').includes(al))) continue;
-      bookCounts[b.id] += 1;
-      if (bookFilter === 'all' || bookFilter === b.id) allMatched.push(it.record);
-    }
-  }
-  const totalCount = Object.values(bookCounts).reduce((a, b) => a + b, 0), total = allMatched.length, totalPages = Math.max(1, Math.ceil(total / pageSize)), safePage = Math.min(page, totalPages);
-  return { narrator: { ...def, totalCount, byBook: bookCounts }, bookCounts, total, page: safePage, pageSize, totalPages, results: allMatched.slice((safePage - 1) * pageSize, safePage * pageSize) };
-}
-
-export function installClientApiInterceptor(): void {
-  if (typeof window === 'undefined' || (window as any).__kutubiApiReady) return;
-  (window as any).__kutubiApiReady = true;
-  const origFetch = window.fetch.bind(window);
-  window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const raw = typeof input === 'string' ? input : (input as any)?.url || (input as any)?.href || '';
-    const apiIdx = raw.indexOf('/api/');
-    if (apiIdx === -1) return origFetch(input, init);
-    const part = raw.slice(apiIdx), qIdx = part.indexOf('?'), pathname = qIdx >= 0 ? part.slice(0, qIdx) : part;
-    const query: Record<string, string> = {};
-    if (qIdx >= 0) {
-      for (const p of part.slice(qIdx + 1).split('&')) {
-        const eq = p.indexOf('=');
-        if (eq > 0) query[decodeURIComponent(p.slice(0, eq))] = decodeURIComponent(p.slice(eq + 1).replace(/\+/g, ' '));
-      }
-    }
-    try {
-      if (pathname === '/api/spotlight') return jsonRes({ daily: SPOTLIGHT_HADITHS[Math.floor(Date.now() / 86400000) % SPOTLIGHT_HADITHS.length], featured: SPOTLIGHT_HADITHS });
-      if (pathname === '/api/books') {
-        const stats: BookStats[] = KUTUBI_TISA_BOOKS.map((b) => {
-          const idx = bookIndices.get(b.id);
-          return { id: b.id, indexedCount: idx?.items.length ?? 0, sectionCount: idx?.sections.length ?? defaultSections(b.id).length, loaded: Boolean(idx?.loaded), coverage: b.coverage };
-        });
-        return jsonRes({ books: KUTUBI_TISA_BOOKS, stats });
-      }
-      const hm = pathname.match(/^\/api\/hadith\/([a-z]+)\/(\d+)$/);
-      if (hm) return jsonRes(await getHadithDetailDirect(hm[1] as BookId, Number(hm[2])));
-      const vm = pathname.match(/^\/api\/hadith\/([a-z]+)\/(\d+)\/variants$/);
-      if (vm) return jsonRes(await getHadithVariantsDirect(vm[1] as BookId, Number(vm[2]), query.includeSameBook === 'true'));
-      if (pathname === '/api/categories') return jsonRes(await getCategoriesDirect());
-      const cm = pathname.match(/^\/api\/categories\/([^/]+)\/hadiths$/);
-      if (cm) return jsonRes(await getCategoryHadithsDirect({ categoryId: decodeURIComponent(cm[1]), subId: query.sub, bookFilter: query.book, page: Number(query.page ?? 1), pageSize: Number(query.pageSize ?? 15) }));
-      if (pathname === '/api/narrators/stats') return jsonRes(await getNarratorStatsDirect());
-      const nm = pathname.match(/^\/api\/narrators\/([^/]+)\/hadiths$/);
-      if (nm) return jsonRes(await getNarratorHadithsDirect(decodeURIComponent(nm[1]), (query.book as BookId | 'all') || 'all', Number(query.page ?? 1), Number(query.pageSize ?? 10)));
-      if (pathname === '/api/search') return jsonRes(await searchHadithsDirect(query.q ?? '', Number(query.page ?? 1), Number(query.pageSize ?? 15), query.books ?? 'all'));
-      return jsonRes({ error: 'Desteklenmeyen istek.' }, 501);
-    } catch (e) {
-      return jsonRes({ error: e instanceof Error ? e.message : 'Hata' }, 500);
-    }
-  };
-}export async function getQuizQuestionDirect(mode: 'mixed' | 'book' | 'narrator' = 'mixed', excludeIds: string[] = []) {
-  const origFetch = window.fetch.bind(window);
-  await Promise.all(ALL_BOOKS.map((id) => loadBook(origFetch, id)));
-
-  const excludeSet = new Set(excludeIds);
-  const allPool: HadithRecord[] = [];
-  for (const b of KUTUBI_TISA_BOOKS) {
-    for (const it of bookIndices.get(b.id)?.items ?? []) {
-      if (!excludeSet.has(it.record.id) && it.record.textTr && it.record.textTr.length >= 25) {
-        allPool.push(it.record);
-      }
-    }
-  }
-  const pool = allPool.length > 0 ? allPool : CURATED_HADITHS;
-
-  const findNarrator = (h: HadithRecord) => {
-    const low = norm(`${h.textTr} ${h.narrator ?? ''}`);
-    return TOP_NARRATORS.find((n) => n.aliases.some((al) => low.includes(al) || (h.textAr ?? '').includes(al)));
-  };
-
-  let qType: 'book' | 'narrator' = mode === 'mixed' ? (Math.random() < 0.5 ? 'book' : 'narrator') : mode;
-  let chosen = pool[Math.floor(Math.random() * pool.length)];
-  let matchedNar = findNarrator(chosen);
-
-  if (qType === 'narrator' && !matchedNar) {
-    const narPool = pool.filter((h) => Boolean(findNarrator(h)));
-    if (narPool.length > 0) {
-      chosen = narPool[Math.floor(Math.random() * narPool.length)];
-      matchedNar = findNarrator(chosen);
-    } else {
-      qType = 'book';
-    }
-  }
-
-  const bookMeta = BOOKS_BY_ID[chosen.bookId];
-  let promptTitle = '';
-  let promptTextTr = chosen.textTr;
-  let matnWasTrimmed = false;
-  let hintText = '';
-  let correctChoiceId = '';
-  let choices: Array<{ id: string; label: string; arabicLabel?: string; sublabel?: string }> = [];
-
-  if (qType === 'book') {
-    promptTitle = 'Bu hadis Kütüb-i Tis’a’nın hangi temel kaynağında yer almaktadır?';
-    hintText = `Müellifi ${bookMeta.author} (${bookMeta.authorDeathHijri}) olan "${bookMeta.category}" grubundaki eserlerden biridir.`;
-    correctChoiceId = chosen.bookId;
-
-    const others = KUTUBI_TISA_BOOKS.filter((b) => b.id !== chosen.bookId)
-      .sort(() => Math.random() - 0.5)
-      .slice(0, 3);
-    choices = [bookMeta, ...others]
-      .sort(() => Math.random() - 0.5)
-      .map((b) => ({
-        id: b.id,
-        label: b.title,
-        arabicLabel: b.arabicTitle,
-        sublabel: `${b.author} · ${b.category}`,
-      }));
-  } else {
-    const nar = matchedNar!;
-    promptTitle = 'Bu rivayeti Hz. Peygamber’den (s.a.v.) nakleden sahâbî râvî kimdir?';
-    hintText = `Vefatı ${nar.deathHijri}. ${nar.roleNote}`;
-    correctChoiceId = nar.id;
-
-    // İlk cümledeki râvî adını gizle
-    const colonIdx = chosen.textTr.indexOf(':');
-    if (colonIdx > 0 && colonIdx < 90) {
-      promptTextTr = chosen.textTr.slice(colonIdx + 1).trim();
-      matnWasTrimmed = true;
-    }
-
-    const others = TOP_NARRATORS.filter((n) => n.id !== nar.id)
-      .sort(() => Math.random() - 0.5)
-      .slice(0, 3);
-    choices = [nar, ...others]
-      .sort(() => Math.random() - 0.5)
-      .map((n) => ({
-        id: n.id,
-        label: n.nameTr,
-        arabicLabel: n.nameAr,
-        sublabel: `Vefat: ${n.deathHijri}`,
-      }));
-  }
-
-  return {
-    questionId: `${chosen.id}:${Date.now()}`,
-    type: qType,
-    promptTitle,
-    promptTextTr,
-    promptTextAr: qType === 'book' ? chosen.textAr : undefined,
-    hintText,
-    correctChoiceId,
-    choices,
-    hadith: chosen,
-    explanation: {
-      citation: `${bookMeta.citationPrefix}, Hadis No: ${chosen.hadithNumber}`,
-      narratorNameTr: matchedNar?.nameTr,
-      fullTextTr: chosen.textTr,
-      matnWasTrimmed,
-    },
-  };
-}
+  { id: 'anas', nameTr: 'Enes b. Mâlik (r.a.)', nameAr: 'أنس بن م
