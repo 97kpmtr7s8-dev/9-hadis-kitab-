@@ -1,12 +1,10 @@
 import {
   AHMAD_CHAPTERS,
-  AHMAD_CHAPTERS_BY_ID,
   BOOKS_BY_ID,
   BUKHARI_SHAMELA_CHAPTERS,
   DARIMI_CHAPTERS,
   KUTUBI_TISA_BOOKS,
   MUSLIM_SHAMELA_CHAPTERS,
-  getAhmadChapterForHadith,
   translateSectionName,
 } from '../data/booksMeta.ts';
 import { CURATED_HADITHS, SPOTLIGHT_HADITHS } from '../data/curatedHadiths.ts';
@@ -50,6 +48,18 @@ const ALL_BOOK_IDS: BookId[] = [
   'darimi',
 ];
 
+const AHMED_BASET_FILE: Record<BookId, string> = {
+  bukhari: 'bukhari.json',
+  muslim: 'muslim.json',
+  abudawud: 'abudawud.json',
+  tirmidhi: 'tirmidhi.json',
+  nasai: 'nasai.json',
+  ibnmajah: 'ibnmajah.json',
+  malik: 'malik.json',
+  ahmad: 'ahmed.json',
+  darimi: 'darimi.json',
+};
+
 const bookIndices = new Map<BookId, ClientBookIndex>();
 const loadingPromises = new Map<BookId, Promise<ClientBookIndex>>();
 const arabicCache = new Map<string, { textAr?: string; grades?: HadithGrade[] }>();
@@ -76,7 +86,7 @@ function normalizeText(input: string): string {
     .trim();
 }
 
-function getDefaultSectionsForBook(bookId: BookId): BookSectionInfo[] {
+function getDefaultSections(bookId: BookId): BookSectionInfo[] {
   if (bookId === 'bukhari') {
     return BUKHARI_SHAMELA_CHAPTERS.map((c) => ({
       sectionNumber: c.id,
@@ -124,28 +134,26 @@ function buildCuratedIndex(bookId: BookId): ClientBookIndex {
   const curated = CURATED_HADITHS.filter((h) => h.bookId === bookId);
   const items: IndexedItem[] = [];
   const byNumber = new Map<number, IndexedItem>();
-  const sectionMap = new Map<number, BookSectionInfo>();
+  const secMap = new Map<number, BookSectionInfo>();
 
-  for (const defSec of getDefaultSectionsForBook(bookId)) {
-    sectionMap.set(defSec.sectionNumber, { ...defSec });
+  for (const s of getDefaultSections(bookId)) {
+    secMap.set(s.sectionNumber, { ...s });
   }
 
-  for (const record of curated) {
-    const secNum = record.sectionNumber ?? 1;
-    const normalizedRecord: HadithRecord = { ...record, sectionNumber: secNum };
+  for (const rec of curated) {
+    const secNum = rec.sectionNumber ?? 1;
+    const record: HadithRecord = { ...rec, sectionNumber: secNum };
     const entry: IndexedItem = {
-      record: normalizedRecord,
-      normText: normalizeText(
-        `${record.textTr} ${record.textAr ?? ''} ${record.narrator ?? ''} ${record.sectionNameTr ?? ''}`,
-      ),
-      normSection: normalizeText(record.sectionNameTr ?? record.sectionName ?? ''),
+      record,
+      normText: normalizeText(`${record.textTr} ${record.textAr ?? ''} ${record.sectionNameTr ?? ''}`),
+      normSection: normalizeText(record.sectionNameTr ?? ''),
     };
     items.push(entry);
     byNumber.set(record.hadithNumber, entry);
 
-    const existing = sectionMap.get(secNum);
-    if (!existing) {
-      sectionMap.set(secNum, {
+    const ex = secMap.get(secNum);
+    if (!ex) {
+      secMap.set(secNum, {
         sectionNumber: secNum,
         nameEn: record.sectionName ?? 'Seçkin Bablar',
         nameTr: record.sectionNameTr ?? 'Seçkin Bablar',
@@ -154,9 +162,7 @@ function buildCuratedIndex(bookId: BookId): ClientBookIndex {
         lastHadith: record.hadithNumber,
       });
     } else {
-      existing.hadithCount += 1;
-      existing.firstHadith = Math.min(existing.firstHadith || record.hadithNumber, record.hadithNumber);
-      existing.lastHadith = Math.max(existing.lastHadith || record.hadithNumber, record.hadithNumber);
+      ex.hadithCount += 1;
     }
   }
 
@@ -165,15 +171,15 @@ function buildCuratedIndex(bookId: BookId): ClientBookIndex {
     loaded: false,
     items,
     byNumber,
-    sections: Array.from(sectionMap.values()).sort((a, b) => a.sectionNumber - b.sectionNumber),
+    sections: Array.from(secMap.values()).sort((a, b) => a.sectionNumber - b.sectionNumber),
   };
 }
 
-async function fetchJsonFallback(originalFetch: typeof window.fetch, urls: string[]): Promise<any> {
+async function fetchJsonFallback(origFetch: typeof window.fetch, urls: string[]): Promise<any> {
   let lastErr: unknown;
   for (const url of urls) {
     try {
-      const res = await originalFetch(url);
+      const res = await origFetch(url);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return await res.json();
     } catch (e) {
@@ -183,33 +189,21 @@ async function fetchJsonFallback(originalFetch: typeof window.fetch, urls: strin
   throw lastErr ?? new Error('Veri indirilemedi');
 }
 
-const AHMED_BASET_BOOK_FILE: Record<BookId, string> = {
-  bukhari: 'bukhari.json',
-  muslim: 'muslim.json',
-  abudawud: 'abudawud.json',
-  tirmidhi: 'tirmidhi.json',
-  nasai: 'nasai.json',
-  ibnmajah: 'ibnmajah.json',
-  malik: 'malik.json',
-  ahmad: 'ahmed.json',
-  darimi: 'darimi.json',
-};
-
-async function loadFromAhmedBasetJson(
-  originalFetch: typeof window.fetch,
+async function loadFromAhmedBaset(
+  origFetch: typeof window.fetch,
   bookId: BookId,
 ): Promise<ClientBookIndex> {
   const meta = BOOKS_BY_ID[bookId];
-  const fileName = AHMED_BASET_BOOK_FILE[bookId];
-  const data = await fetchJsonFallback(originalFetch, [
-    `https://cdn.jsdelivr.net/gh/AhmedBaset/hadith-json@main/db/by_book/the_9_books/${fileName}`,
-    `https://raw.githubusercontent.com/AhmedBaset/hadith-json/main/db/by_book/the_9_books/${fileName}`,
+  const file = AHMED_BASET_FILE[bookId];
+  const data = await fetchJsonFallback(origFetch, [
+    `https://cdn.jsdelivr.net/gh/AhmedBaset/hadith-json@main/db/by_book/the_9_books/${file}`,
+    `https://raw.githubusercontent.com/AhmedBaset/hadith-json/main/db/by_book/the_9_books/${file}`,
   ]);
 
   const curated = CURATED_HADITHS.filter((h) => h.bookId === bookId);
-  const curatedByNum = new Map<number, HadithRecord>(curated.map((c) => [c.hadithNumber, c]));
+  const curatedMap = new Map<number, HadithRecord>(curated.map((c) => [c.hadithNumber, c]));
+  const chMap = new Map<number, { tr: string; ar: string }>();
 
-  const chapterTitleMap = new Map<number, { tr: string; ar: string }>();
   for (const ch of data.chapters ?? []) {
     const id = Number(ch.id);
     if (!Number.isFinite(id)) continue;
@@ -217,4 +211,155 @@ async function loadFromAhmedBasetJson(
       bookId === 'darimi' && DARIMI_CHAPTERS[id]
         ? DARIMI_CHAPTERS[id].tr
         : translateSectionName(ch.english || ch.arabic || `Bölüm ${id}`);
-    chapterTitleMap.set(id,
+    chMap.set(id, { tr, ar: ch.arabic || ch.english || `كتاب ${id}` });
+  }
+
+  const items: IndexedItem[] = [];
+  const byNumber = new Map<number, IndexedItem>();
+  const secCounts = new Map<number, number>();
+  const secBounds = new Map<number, { first: number; last: number }>();
+
+  for (const h of data.hadiths ?? []) {
+    const num = Number(h.idInBook ?? h.id);
+    if (!Number.isFinite(num) || num <= 0 || byNumber.has(num)) continue;
+    const secNum = typeof h.chapterId === 'number' ? h.chapterId : 1;
+    const info = chMap.get(secNum) ?? { tr: `Bölüm ${secNum}`, ar: `كتاب ${secNum}` };
+    const cur = curatedMap.get(num);
+    const ar = (h.arabic ?? cur?.textAr ?? '').trim();
+    const en = (h.english?.text ?? '').trim();
+    const nar = (h.english?.narrator ?? cur?.narrator ?? '').trim();
+    const textTr = cur?.textTr ?? (en ? `${nar ? nar + ' ' : ''}${en}` : `${info.tr} — Arapça metin.`);
+
+    const record: HadithRecord = {
+      id: `${bookId}:${num}`,
+      bookId,
+      bookTitle: meta.title,
+      citationPrefix: meta.citationPrefix,
+      hadithNumber: num,
+      arabicNumber: num,
+      sectionNumber: secNum,
+      sectionName: info.ar,
+      sectionNameTr: info.tr,
+      narrator: nar || undefined,
+      textTr,
+      textAr: ar || undefined,
+      grades: cur?.grades,
+    };
+
+    const entry: IndexedItem = {
+      record,
+      normText: normalizeText(`${textTr} ${ar} ${nar} ${info.tr}`),
+      normSection: normalizeText(info.tr),
+    };
+    items.push(entry);
+    byNumber.set(num, entry);
+    secCounts.set(secNum, (secCounts.get(secNum) ?? 0) + 1);
+    const b = secBounds.get(secNum);
+    secBounds.set(
+      secNum,
+      b ? { first: Math.min(b.first, num), last: Math.max(b.last, num) } : { first: num, last: num },
+    );
+  }
+
+  const sections: BookSectionInfo[] = Array.from(chMap.entries())
+    .map(([num, info]) => {
+      const b = secBounds.get(num);
+      return {
+        sectionNumber: num,
+        nameEn: info.ar,
+        nameTr: info.tr,
+        hadithCount: secCounts.get(num) ?? 0,
+        firstHadith: b?.first ?? 0,
+        lastHadith: b?.last ?? 0,
+      };
+    })
+    .filter((s) => s.hadithCount > 0 || s.nameTr)
+    .sort((a, b) => a.sectionNumber - b.sectionNumber);
+
+  const idx: ClientBookIndex = {
+    id: bookId,
+    loaded: true,
+    items,
+    byNumber,
+    sections: sections.length > 0 ? sections : getDefaultSections(bookId),
+  };
+  bookIndices.set(bookId, idx);
+  return idx;
+}
+
+async function ensureBookLoaded(
+  origFetch: typeof window.fetch,
+  bookId: BookId,
+): Promise<ClientBookIndex> {
+  const existing = bookIndices.get(bookId);
+  if (existing && existing.loaded) return existing;
+
+  const inflight = loadingPromises.get(bookId);
+  if (inflight) return inflight;
+
+  const task = (async (): Promise<ClientBookIndex> => {
+    const meta = BOOKS_BY_ID[bookId];
+    const slug = meta?.apiSlug || bookId;
+
+    if (bookId !== 'darimi' && bookId !== 'ahmad') {
+      try {
+        const data = await fetchJsonFallback(origFetch, [
+          `https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/tur-${slug}.min.json`,
+          `https://raw.githubusercontent.com/fawazahmed0/hadith-api/1/editions/tur-${slug}.min.json`,
+        ]);
+
+        const rawSec: Record<string, string> = data.metadata?.sections ?? {};
+        const secDet: Record<string, any> = data.metadata?.section_detail ?? {};
+        const items: IndexedItem[] = [];
+        const byNumber = new Map<number, IndexedItem>();
+        const secCounts = new Map<number, number>();
+        const secBounds = new Map<number, { first: number; last: number }>();
+
+        for (const h of data.hadiths ?? []) {
+          const cleanText = (h.text ?? '').trim();
+          if (!cleanText) continue;
+          const secNum = h.reference?.book ?? 1;
+          const secEn = rawSec[String(secNum)] ?? '';
+          const secTr = translateSectionName(secEn);
+          const grades: HadithGrade[] = (h.grades ?? [])
+            .filter((g: any) => g.grade)
+            .map((g: any) => ({ name: g.name ?? 'Tahric', grade: g.grade ?? '' }));
+
+          const record: HadithRecord = {
+            id: `${bookId}:${h.hadithnumber}`,
+            bookId,
+            bookTitle: meta.title,
+            citationPrefix: meta.citationPrefix,
+            hadithNumber: h.hadithnumber,
+            arabicNumber: h.arabicnumber,
+            sectionNumber: secNum,
+            sectionName: secEn || undefined,
+            sectionNameTr: secTr,
+            textTr: cleanText,
+            grades: grades.length > 0 ? grades : undefined,
+          };
+
+          const indexed: IndexedItem = {
+            record,
+            normText: normalizeText(`${cleanText} ${secTr}`),
+            normSection: normalizeText(secTr),
+          };
+          items.push(indexed);
+          if (!byNumber.has(h.hadithnumber)) byNumber.set(h.hadithnumber, indexed);
+          secCounts.set(secNum, (secCounts.get(secNum) ?? 0) + 1);
+          const b = secBounds.get(secNum);
+          secBounds.set(
+            secNum,
+            b
+              ? { first: Math.min(b.first, h.hadithnumber), last: Math.max(b.last, h.hadithnumber) }
+              : { first: h.hadithnumber, last: h.hadithnumber },
+          );
+        }
+
+        if (items.length > 0) {
+          let sections: BookSectionInfo[] = Object.entries(rawSec)
+            .map(([k, en]) => {
+              const num = Number(k);
+              if (Number.isNaN(num)) return null;
+              const count = secCounts.get(num) ?? 0;
+              if (
