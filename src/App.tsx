@@ -163,8 +163,8 @@ function KutubiTisaApp() {
     }
   });
   const [categoryCountMap, setCategoryCountMap] = useState>(
-    () => new Map()
-  );
+  () => new Map()
+);
   const [topicInitialSelection, setTopicInitialSelection] = useState<{
     mainId: string;
     subId: string | null;
