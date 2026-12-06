@@ -150,7 +150,7 @@ const NARRATOR_SUGGESTIONS = [
     loadRecentSearches(),
   );
   const [categoryCountMap, setCategoryCountMap] = useState>(
-    () => new Map(),
+    () => new Map()
   );
   const [topicInitialSelection, setTopicInitialSelection] = useState<{
     mainId: string;
