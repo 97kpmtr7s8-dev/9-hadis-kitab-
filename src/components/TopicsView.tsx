@@ -11,6 +11,7 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import { KUTUBI_TISA_BOOKS } from '../data/booksMeta.ts';
+import { getCategoriesDirect, getCategoryHadithsDirect } from '../lib/clientApi.ts';
 import type {
   BookId,
   CategoriesTreeResponse,
@@ -79,20 +80,15 @@ export const TopicsView: React.FC<TopicsViewProps> = ({
     onConsumeInitialSelection?.();
   }, [initialSelection, onConsumeInitialSelection]);
 
-  // Load 8-discipline × 31-subcategory taxonomy tree with live Kütüb-i Tis'a counts
   useEffect(() => {
     let cancelled = false;
     setLoadingTree(true);
     setTreeError(null);
 
-    fetch('/api/categories')
-      .then((res) => {
-        if (!res.ok) throw new Error('Kategori ağacı yüklenemedi.');
-        return res.json() as Promise<CategoriesTreeResponse>;
-      })
+    getCategoriesDirect()
       .then((data) => {
         if (!cancelled) {
-          setTreeData(data);
+          setTreeData(data as CategoriesTreeResponse);
         }
       })
       .catch((err) => {
@@ -123,21 +119,17 @@ export const TopicsView: React.FC<TopicsViewProps> = ({
       setHadithError(null);
 
       try {
-        const params = new URLSearchParams({
-          page: String(targetPage),
-          pageSize: '15',
-          sort,
-        });
-        if (subId) params.set('sub', subId);
-        if (book !== 'all') params.set('book', book);
+        const data = (await getCategoryHadithsDirect({
+          categoryId: mainId,
+          subId: subId ?? undefined,
+          bookFilter: book,
+          page: targetPage,
+          pageSize: 15,
+        })) as CategoryHadithsResponse;
 
-        const res = await fetch(
-          `/api/categories/${encodeURIComponent(mainId)}/hadiths?${params.toString()}`,
-        );
-        if (!res.ok) {
-          throw new Error('Kategori hadisleri yüklenemedi.');
+        if (sort === 'number' && Array.isArray(data.results)) {
+          data.results = [...data.results].sort((a, b) => a.hadithNumber - b.hadithNumber);
         }
-        const data = (await res.json()) as CategoryHadithsResponse;
         setHadithData(data);
       } catch (err) {
         setHadithError(err instanceof Error ? err.message : 'Hadisler alınırken hata oluştu.');
@@ -176,14 +168,11 @@ export const TopicsView: React.FC<TopicsViewProps> = ({
   const activeMain: MainCategoryStats | undefined = treeData?.categories.find(
     (c) => c.id === selectedMainId,
   );
-
-  // ==================== EXPLORER MODE (SELECTED CATEGORY) ====================
   if (selectedMainId && activeMain) {
     const activeSub = activeMain.subCategories.find((s) => s.id === selectedSubId);
 
     return (
       <div className="space-y-7">
-        {/* Top return & breadcrumb bar */}
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-stone-200 pb-5 dark:border-stone-800">
           <div className="space-y-1.5">
             <button
@@ -237,11 +226,8 @@ export const TopicsView: React.FC<TopicsViewProps> = ({
           </div>
         </div>
 
-        {/* 2-Column Archival Workspace */}
         <div className="grid grid-cols-1 gap-8 lg:grid-cols-[285px_minmax(0,1fr)]">
-          {/* Left Sticky Index Rail */}
           <aside className="space-y-6 lg:sticky lg:top-24 lg:self-start">
-            {/* Sub-Categories Panel */}
             <div className="border border-stone-200/90 bg-white p-5 dark:border-stone-800 dark:bg-[#1B1A17]">
               <p className="text-[11px] font-semibold tracking-widest uppercase text-stone-500 dark:text-stone-400">
                 Alt Başlıklar · {activeMain.title}
@@ -286,7 +272,6 @@ export const TopicsView: React.FC<TopicsViewProps> = ({
               </nav>
             </div>
 
-            {/* Book Filter Panel */}
             <div className="border border-stone-200/90 bg-white p-5 dark:border-stone-800 dark:bg-[#1B1A17]">
               <p className="text-[11px] font-semibold tracking-widest uppercase text-stone-500 dark:text-stone-400">
                 Kaynak Kitap Filtresi
@@ -337,7 +322,6 @@ export const TopicsView: React.FC<TopicsViewProps> = ({
               </div>
             </div>
 
-            {/* Quick Main Discipline Switcher */}
             <div className="border border-stone-200/90 bg-white p-5 dark:border-stone-800 dark:bg-[#1B1A17]">
               <p className="text-[11px] font-semibold tracking-widest uppercase text-stone-500 dark:text-stone-400">
                 Diğer İlim Dalları
@@ -366,7 +350,6 @@ export const TopicsView: React.FC<TopicsViewProps> = ({
             </div>
           </aside>
 
-          {/* Right Classified Hadiths Column */}
           <div className="space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 pb-3 text-xs text-stone-500 dark:border-stone-800 dark:text-stone-400">
               <span>
@@ -435,7 +418,6 @@ export const TopicsView: React.FC<TopicsViewProps> = ({
               </div>
             )}
 
-            {/* Pagination */}
             {hadithData && hadithData.totalPages > 1 ? (
               <div className="flex items-center justify-between border-t border-stone-200 pt-5 dark:border-stone-800">
                 <button
@@ -475,7 +457,6 @@ export const TopicsView: React.FC<TopicsViewProps> = ({
     );
   }
 
-  // ==================== OVERVIEW MODE (8-DISCIPLINE TAXONOMY TREE) ====================
   return (
     <div className="space-y-8">
       <div className="border-b border-stone-200 pb-6 dark:border-stone-800">
@@ -531,7 +512,6 @@ export const TopicsView: React.FC<TopicsViewProps> = ({
           </div>
         ) : null}
 
-        {/* Collapsible Algorithm Specification Panel */}
         {showAlgorithm ? (
           <div className="mt-6 border border-stone-200 bg-[#F4F1EA]/70 p-6 dark:border-stone-800 dark:bg-[#161512]">
             <h2 className="font-display text-xl font-semibold text-stone-900 dark:text-stone-100">
@@ -616,7 +596,6 @@ export const TopicsView: React.FC<TopicsViewProps> = ({
                   {cat.description}
                 </p>
 
-                {/* Sub-categories index list */}
                 <div className="mt-5 divide-y divide-stone-100 border-t border-stone-100 dark:divide-stone-800/80 dark:border-stone-800/80">
                   {cat.subCategories.map((sub) => (
                     <button
