@@ -1,19 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, BookOpen, ChevronRight, Loader2, RefreshCw, Search } from 'lucide-react';
-import {
-  AHMAD_CHAPTERS,
-  BUKHARI_SHAMELA_CHAPTERS,
-  DARIMI_CHAPTERS,
-  KUTUBI_TISA_BOOKS,
-  MUSLIM_SHAMELA_CHAPTERS,
-} from '../data/booksMeta.ts';
-import { getBookSectionsDirect, getSectionHadithsDirect } from '../lib/clientApi.ts';
+import { KUTUBI_TISA_BOOKS } from '../data/booksMeta.ts';
 import type {
   BookId,
+  BooksDataStatsResponse,
   BookSectionInfo,
   BookStats,
   HadithRecord,
 } from '../types/hadith.ts';
+import { BooksDataStatsDashboard } from './BooksDataStatsDashboard.tsx';
 import { HadithCard } from './HadithCard.tsx';
 
 interface BooksDirectoryViewProps {
@@ -28,50 +23,6 @@ interface BooksDirectoryViewProps {
 }
 
 const ARCHIVAL_IMAGE_SRC = '/src/assets/images/archival_manuscript_library_1795514363417.jpg';
-
-function getBuiltinSections(bookId: BookId): BookSectionInfo[] {
-  if (bookId === 'bukhari') {
-    return BUKHARI_SHAMELA_CHAPTERS.map((c) => ({
-      sectionNumber: c.id,
-      nameEn: c.ar,
-      nameTr: c.tr,
-      hadithCount: 0,
-      firstHadith: 1,
-      lastHadith: 7563,
-    }));
-  }
-  if (bookId === 'muslim') {
-    return MUSLIM_SHAMELA_CHAPTERS.map((c) => ({
-      sectionNumber: c.id,
-      nameEn: c.ar,
-      nameTr: c.tr,
-      hadithCount: 0,
-      firstHadith: 1,
-      lastHadith: 7385,
-    }));
-  }
-  if (bookId === 'darimi') {
-    return Object.entries(DARIMI_CHAPTERS).map(([k, info]) => ({
-      sectionNumber: Number(k),
-      nameEn: info.ar,
-      nameTr: info.tr,
-      hadithCount: 0,
-      firstHadith: 1,
-      lastHadith: 3406,
-    }));
-  }
-  if (bookId === 'ahmad') {
-    return AHMAD_CHAPTERS.map((c) => ({
-      sectionNumber: c.id,
-      nameEn: c.ar,
-      nameTr: c.tr,
-      hadithCount: c.lastHadith - c.firstHadith + 1,
-      firstHadith: c.firstHadith,
-      lastHadith: c.lastHadith,
-    }));
-  }
-  return [];
-}
 
 export const BooksDirectoryView: React.FC<BooksDirectoryViewProps> = ({
   bookStats,
@@ -91,13 +42,44 @@ export const BooksDirectoryView: React.FC<BooksDirectoryViewProps> = ({
   const [selectedSection, setSelectedSection] = useState<BookSectionInfo | null>(null);
   const [sectionHadiths, setSectionHadiths] = useState<HadithRecord[]>([]);
   const [hadithsLoading, setHadithsLoading] = useState(false);
-  const [sectionError, setSectionError] = useState<string | null>(null);
   const [sectionPage, setSectionPage] = useState(1);
   const [sectionTotalPages, setSectionTotalPages] = useState(1);
   const [sectionTotal, setSectionTotal] = useState(0);
   const [imageError, setImageError] = useState(false);
   const [reloadingShamela, setReloadingShamela] = useState(false);
   const [shamelaReloadNote, setShamelaReloadNote] = useState<string | null>(null);
+
+  const [dataStats, setDataStats] = useState<BooksDataStatsResponse | null>(null);
+  const [dataStatsLoading, setDataStatsLoading] = useState(true);
+  const [dataStatsError, setDataStatsError] = useState<string | null>(null);
+
+  const fetchDataStats = useCallback(async () => {
+    setDataStatsLoading(true);
+    setDataStatsError(null);
+    try {
+      const res = await fetch('/api/books/data-stats');
+      const payload = await res.json();
+      if (!res.ok) {
+        throw new Error(payload?.error || 'Veri istatistikleri alınamadı.');
+      }
+      setDataStats(payload as BooksDataStatsResponse);
+    } catch (err) {
+      setDataStatsError(
+        err instanceof Error ? err.message : 'Veri istatistikleri yüklenemedi.',
+      );
+    } finally {
+      setDataStatsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchDataStats();
+  }, [fetchDataStats]);
+
+  const dataStatsByBook = useMemo(
+    () => new Map((dataStats?.books ?? []).map((b) => [b.id, b])),
+    [dataStats],
+  );
 
   const selectedBook = KUTUBI_TISA_BOOKS.find((b) => b.id === selectedBookId) ?? null;
 
@@ -110,15 +92,24 @@ export const BooksDirectoryView: React.FC<BooksDirectoryViewProps> = ({
         : null;
 
   const handleReloadShamela = async () => {
-    if (!selectedBookId) return;
+    if (!selectedBookId || (selectedBookId !== 'muslim' && selectedBookId !== 'bukhari')) return;
     setReloadingShamela(true);
     setShamelaReloadNote(null);
     try {
-      const res = await getBookSectionsDirect(selectedBookId);
-      if (res.sections.length > 0) setSections(res.sections);
-      setShamelaReloadNote(`${res.totalHadiths.toLocaleString('tr-TR')} rivayet ve ${res.sections.length} bölüm yüklendi.`);
+      const res = await fetch(`/api/books/${selectedBookId}/reload-shamela`, { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Yenileme başarısız oldu.');
+      const secRes = await fetch(`/api/books/${selectedBookId}/sections`);
+      const secData = await secRes.json();
+      setSections(secData.sections ?? []);
+      fetchDataStats();
+      setShamelaReloadNote(
+        `Shamela.ws (Kitap ${shamelaBookMeta?.id}) üzerinden ${data.indexedCount} rivayet ve ${data.sectionCount} kitap yeniden yüklendi.`,
+      );
     } catch (err) {
-      setShamelaReloadNote(err instanceof Error ? err.message : 'Fihrist yenilenemedi.');
+      setShamelaReloadNote(
+        err instanceof Error ? err.message : 'Shamela.ws bağlantısı sırasında hata oluştu.',
+      );
     } finally {
       setReloadingShamela(false);
     }
@@ -131,27 +122,20 @@ export const BooksDirectoryView: React.FC<BooksDirectoryViewProps> = ({
       return;
     }
     let cancelled = false;
+    setSectionsLoading(true);
     setSectionFilter('');
     setSelectedSection(null);
 
-    const builtin = getBuiltinSections(selectedBookId);
-    if (builtin.length > 0) {
-      setSections(builtin);
-      setSectionsLoading(false);
-    } else {
-      setSectionsLoading(true);
-    }
-
-    getBookSectionsDirect(selectedBookId)
+    fetch(`/api/books/${selectedBookId}/sections`)
+      .then((res) => res.json())
       .then((data) => {
         if (cancelled) return;
-        if (data.sections.length > 0) {
-          setSections(data.sections);
-        }
+        setSections(data.sections ?? []);
         setSectionsLoading(false);
       })
       .catch(() => {
         if (cancelled) return;
+        setSections([]);
         setSectionsLoading(false);
       });
 
@@ -164,20 +148,21 @@ export const BooksDirectoryView: React.FC<BooksDirectoryViewProps> = ({
     if (!selectedBookId || !selectedSection) return;
     let cancelled = false;
     setHadithsLoading(true);
-    setSectionError(null);
 
-    getSectionHadithsDirect(selectedBookId, selectedSection.sectionNumber, sectionPage, 15)
+    fetch(
+      `/api/books/${selectedBookId}/sections/${selectedSection.sectionNumber}?page=${sectionPage}&pageSize=15`,
+    )
+      .then((res) => res.json())
       .then((data) => {
         if (cancelled) return;
-        setSectionHadiths(data.results);
-        setSectionTotalPages(data.totalPages);
-        setSectionTotal(data.total);
+        setSectionHadiths(data.results ?? []);
+        setSectionTotalPages(data.totalPages ?? 1);
+        setSectionTotal(data.total ?? 0);
         setHadithsLoading(false);
       })
-      .catch((err) => {
+      .catch(() => {
         if (cancelled) return;
         setSectionHadiths([]);
-        setSectionError(err instanceof Error ? err.message : 'Bölüm yüklenemedi.');
         setHadithsLoading(false);
       });
 
@@ -207,10 +192,7 @@ export const BooksDirectoryView: React.FC<BooksDirectoryViewProps> = ({
               {selectedSection.nameTr}
             </h2>
             <p className="mt-1 text-xs text-stone-500 dark:text-stone-400 tabular-nums">
-              {selectedBook.title} · Toplam {sectionTotal} rivayet
-              {selectedSection.firstHadith > 0
-                ? ` · Hadis ${selectedSection.firstHadith}–${selectedSection.lastHadith}`
-                : ''}
+              {selectedBook.title} · Toplam {sectionTotal} rivayet · Hadis {selectedSection.firstHadith}–{selectedSection.lastHadith}
             </p>
           </div>
         </div>
@@ -218,13 +200,7 @@ export const BooksDirectoryView: React.FC<BooksDirectoryViewProps> = ({
         {hadithsLoading ? (
           <div className="flex items-center justify-center gap-2 py-20 text-sm text-stone-500 dark:text-stone-400">
             <Loader2 className="h-4 w-4 animate-spin text-[#14532D] dark:text-emerald-400" />
-            <span>{selectedBook.title} metinleri indiriliyor, lütfen bekleyin…</span>
-          </div>
-        ) : sectionHadiths.length === 0 ? (
-          <div className="border border-stone-200 bg-white p-8 text-center text-sm text-stone-600 dark:border-stone-800 dark:bg-[#1B1A17] dark:text-stone-400">
-            {sectionError
-              ? `Hata: ${sectionError}`
-              : 'Bu bölümde gösterilecek hadis kaydı bulunamadı.'}
+            <span>Bölüm hadisleri yükleniyor…</span>
           </div>
         ) : (
           <>
@@ -325,7 +301,7 @@ export const BooksDirectoryView: React.FC<BooksDirectoryViewProps> = ({
                   className="inline-flex items-center gap-2 rounded-lg border border-stone-200 bg-white px-3.5 py-2 text-xs font-medium text-stone-700 transition-colors hover:border-[#14532D]/40 hover:text-[#14532D] disabled:opacity-60 dark:border-stone-700 dark:bg-[#1C1B18] dark:text-stone-200 dark:hover:text-emerald-400"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${reloadingShamela ? 'animate-spin' : ''}`} />
-                  <span>{reloadingShamela ? 'Yenileniyor…' : 'Fihristi Yenile'}</span>
+                  <span>{reloadingShamela ? 'Shamela.ws’ten Yükleniyor…' : 'Shamela.ws’ten Yenile'}</span>
                 </button>
               ) : null}
               <button
@@ -348,7 +324,7 @@ export const BooksDirectoryView: React.FC<BooksDirectoryViewProps> = ({
         {/* Section filter */}
         <div className="flex flex-wrap items-center justify-between gap-4">
           <h3 className="font-display text-2xl font-semibold text-stone-900 dark:text-stone-100">
-            Kitâb ve Bâb Fihristi ({filteredSections.length})
+            Kitâb ve Bâb Fihristi
           </h3>
           <div className="relative w-full sm:w-72">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" />
@@ -387,9 +363,7 @@ export const BooksDirectoryView: React.FC<BooksDirectoryViewProps> = ({
                     <span>{sec.nameTr}</span>
                   </p>
                   <p className="mt-1 text-xs tabular-nums text-stone-500 dark:text-stone-400">
-                    {sec.hadithCount > 0
-                      ? `${sec.hadithCount} hadis · No: ${sec.firstHadith}–${sec.lastHadith}`
-                      : sec.nameEn}
+                    {sec.hadithCount} hadis · No: {sec.firstHadith}–{sec.lastHadith}
                   </p>
                 </div>
                 <ChevronRight className="h-4 w-4 shrink-0 text-stone-400 transition-transform group-hover:translate-x-0.5 group-hover:text-[#14532D] dark:group-hover:text-emerald-400" />
@@ -404,6 +378,7 @@ export const BooksDirectoryView: React.FC<BooksDirectoryViewProps> = ({
   // View 1: All Nine Books Editorial Catalog
   return (
     <div className="space-y-10">
+      {/* Editorial archival header with bespoke photograph */}
       <section className="grid grid-cols-1 items-stretch gap-8 border-b border-stone-200 pb-10 lg:grid-cols-12 dark:border-stone-800">
         <div className="flex flex-col justify-between lg:col-span-7">
           <div>
@@ -452,6 +427,19 @@ export const BooksDirectoryView: React.FC<BooksDirectoryViewProps> = ({
         </figure>
       </section>
 
+      {/* Veri İstatistikleri Dashboard */}
+      <BooksDataStatsDashboard
+        data={dataStats}
+        loading={dataStatsLoading}
+        error={dataStatsError}
+        onRetry={fetchDataStats}
+        onSelectBook={(id) => {
+          setSelectedBookId(id);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+      />
+
+      {/* 9 Books Directory Grid */}
       <section aria-label="Dokuz kitap listesi">
         <div className="mb-5 flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="font-display text-2xl font-semibold text-stone-900 dark:text-stone-100">
@@ -465,7 +453,8 @@ export const BooksDirectoryView: React.FC<BooksDirectoryViewProps> = ({
         <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
           {KUTUBI_TISA_BOOKS.map((book) => {
             const stat = statsMap.get(book.id);
-            const indexedCount = stat?.indexedCount ?? 0;
+            const detailedStat = dataStatsByBook.get(book.id);
+            const indexedCount = detailedStat?.indexedCount ?? stat?.indexedCount ?? 0;
 
             return (
               <article
@@ -505,6 +494,9 @@ export const BooksDirectoryView: React.FC<BooksDirectoryViewProps> = ({
                       {indexedCount > 0
                         ? `${indexedCount.toLocaleString('tr-TR')} hadis`
                         : book.traditionalCount}
+                      {detailedStat && detailedStat.avgCharLength > 0
+                        ? ` · Ort. ${detailedStat.avgCharLength.toLocaleString('tr-TR')} karakter`
+                        : ''}
                     </span>
                     <span>
                       {book.coverage === 'full' ? 'Tam Metin' : 'Seçkin Arşiv'}
