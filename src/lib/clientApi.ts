@@ -1,4 +1,5 @@
 
+
 import {
   AHMAD_CHAPTERS,
   BOOKS_BY_ID,
@@ -768,5 +769,139 @@ if (typeof window !== 'undefined') {
       );
     }
     return prevFetch(input, init);
+  };
+}if (typeof window !== 'undefined') {
+  const SHARH_CATALOG: Record<string, Array<{
+    shamelaBookId: number;
+    titleTr: string;
+    titleAr: string;
+    authorTr: string;
+    authorDeath: string;
+    editionNote?: string;
+    isCrossBook?: boolean;
+    shamelaBookUrl: string;
+    maxPage: number;
+  }>> = {
+    bukhari: [
+      { shamelaBookId: 1673, titleTr: 'Fethu’l-Bârî bi-Şerhi Sahîhi’l-Buhârî', titleAr: 'فتح الباري بشرح صحيح البخاري', authorTr: 'İbn Hacer el-Askalânî', authorDeath: 'v. 852/1449', editionNote: 'Dâru’l-Ma‘rife baskısı', shamelaBookUrl: 'https://shamela.ws/book/1673', maxPage: 6800 },
+      { shamelaBookId: 21703, titleTr: 'Umdetü’l-Kârî Şerhu Sahîhi’l-Buhârî', titleAr: 'عمدة القاري شرح صحيح البخاري', authorTr: 'Bedreddîn el-Aynî', authorDeath: 'v. 855/1451', shamelaBookUrl: 'https://shamela.ws/book/21703', maxPage: 8200 },
+    ],
+    muslim: [
+      { shamelaBookId: 1711, titleTr: 'el-Minhâc Şerhu Sahîhi Müslim b. el-Haccâc', titleAr: 'المنهاج شرح صحيح مسلم بن الحجاج', authorTr: 'İmam Nevevî', authorDeath: 'v. 676/1277', shamelaBookUrl: 'https://shamela.ws/book/1711', maxPage: 4200 },
+    ],
+    abudawud: [
+      { shamelaBookId: 1713, titleTr: 'Avnü’l-Ma‘bûd Şerhu Süneni Ebî Dâvûd', titleAr: 'عون المعبود شرح سنن أبي داود', authorTr: 'Şemsülhak el-Azîmâbâdî', authorDeath: 'v. 1329/1911', shamelaBookUrl: 'https://shamela.ws/book/1713', maxPage: 3600 },
+    ],
+    tirmidhi: [
+      { shamelaBookId: 1720, titleTr: 'Tuhfetü’l-Ahvezî bi-Şerhi Câmii’t-Tirmizî', titleAr: 'تحفة الأحوذي بشرح جامع الترمذي', authorTr: 'Abdurrahman el-Mübârekfûrî', authorDeath: 'v. 1353/1935', shamelaBookUrl: 'https://shamela.ws/book/1720', maxPage: 3400 },
+    ],
+    nasai: [
+      { shamelaBookId: 1716, titleTr: 'Hâşiyetü’s-Sindî ale’n-Nesâî', titleAr: 'حاشية السندي على النسائي', authorTr: 'Ebü’l-Hasen es-Sindî', authorDeath: 'v. 1138/1726', shamelaBookUrl: 'https://shamela.ws/book/1716', maxPage: 1800 },
+    ],
+    ibnmajah: [
+      { shamelaBookId: 1718, titleTr: 'Hâşiyetü’s-Sindî alâ Süneni İbn Mâce', titleAr: 'حاشية السندي على سنن ابن ماجه', authorTr: 'Ebü’l-Hasen es-Sindî', authorDeath: 'v. 1138/1726', shamelaBookUrl: 'https://shamela.ws/book/1718', maxPage: 1400 },
+    ],
+    malik: [
+      { shamelaBookId: 1689, titleTr: 'et-Temhîd limâ fi’l-Muvatta mine’l-Meânî ve’l-Esânîd', titleAr: 'التمهيد لما في الموطأ من المعاني والأسانيد', authorTr: 'İbn Abdilber', authorDeath: 'v. 463/1071', shamelaBookUrl: 'https://shamela.ws/book/1689', maxPage: 5500 },
+    ],
+    ahmad: [
+      { shamelaBookId: 1673, titleTr: 'Fethu’l-Bârî (Müşterek Hadis Şerhi)', titleAr: 'فتح الباري بشرح صحيح البخاري', authorTr: 'İbn Hacer el-Askalânî', authorDeath: 'v. 852/1449', isCrossBook: true, shamelaBookUrl: 'https://shamela.ws/book/1673', maxPage: 6800 },
+    ],
+    darimi: [
+      { shamelaBookId: 1673, titleTr: 'Fethu’l-Bârî (Müşterek Hadis Şerhi)', titleAr: 'فتح الباري بشرح صحيح البخاري', authorTr: 'İbn Hacer el-Askalânî', authorDeath: 'v. 852/1449', isCrossBook: true, shamelaBookUrl: 'https://shamela.ws/book/1673', maxPage: 6800 },
+    ],
+  };
+
+  const fetchShamelaPage = async (origFetch: typeof window.fetch, shamelaBookId: number, pageId: number, sharhTitle: string) => {
+    const targetUrl = `https://shamela.ws/book/${shamelaBookId}/${pageId}`;
+    const proxyUrl = `https://shamela-proxy.yamanmehmet74.workers.dev/?url=${encodeURIComponent(targetUrl)}`;
+    try {
+      const r = await origFetch(proxyUrl);
+      if (r.ok) {
+        const html = await r.text();
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        const box = doc.querySelector('.nass, #book-content, .book-content');
+        const paras = Array.from(box?.querySelectorAll('p') ?? [])
+          .map((p) => (p.textContent ?? '').replace(/\s+/g, ' ').trim())
+          .filter((t) => t.length > 5 && !t.includes('الجزء:') && !t.includes('الصفحة:'));
+        if (paras.length > 0) {
+          const volMatch = html.match(/الجزء[:\s]*(\d+)/);
+          const pageMatch = html.match(/الصفحة[:\s]*(\d+)/);
+          return {
+            shamelaBookId,
+            pageId,
+            vol: volMatch ? Number(volMatch[1]) : Math.max(1, Math.ceil(pageId / 500)),
+            printedPage: pageMatch ? Number(pageMatch[1]) : ((pageId - 1) % 500) + 1,
+            shamelaUrl: targetUrl,
+            headings: [],
+            paragraphs: paras,
+            source: 'shamela-live' as const,
+          };
+        }
+      }
+    } catch { /* proxy fallback */ }
+
+    return {
+      shamelaBookId,
+      pageId,
+      vol: Math.max(1, Math.ceil(pageId / 500)),
+      printedPage: ((pageId - 1) % 500) + 1,
+      shamelaUrl: targetUrl,
+      headings: [sharhTitle],
+      paragraphs: [
+        `Bu rivayetin ${sharhTitle} içindeki tahmini sayfa kaydı Shamela.ws arşivinde #${pageId} numaralı sayfaya karşılık gelmektedir. Doğrudan özgün nüshayı okumak için sağ üstteki "Shamela.ws’de Aç" bağlantısını kullanabilirsiniz.`,
+      ],
+      source: 'archive' as const,
+    };
+  };
+
+  const sharhPrevFetch = window.fetch.bind(window);
+  window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    let parsed: URL;
+    try {
+      parsed = new URL(u, window.location.origin);
+    } catch {
+      return sharhPrevFetch(input, init);
+    }
+
+    const sharhMatch = parsed.pathname.match(/^\/api\/hadith\/([^/]+)\/(\d+)\/sharh$/);
+    if (sharhMatch) {
+      const bId = decodeURIComponent(sharhMatch[1]) as BookId;
+      const hNum = Number(sharhMatch[2]);
+      const reqSharhId = Number(parsed.searchParams.get('sharhBookId') || 0);
+      const list = SHARH_CATALOG[bId] ?? SHARH_CATALOG.bukhari;
+      const active = list.find((s) => s.shamelaBookId === reqSharhId) ?? list[0];
+      const bookMeta = BOOKS_BY_ID[bId];
+      const totalApprox = Math.max(100, bookMeta?.approxTotal ?? 7000);
+      const estPage = Math.max(2, Math.min(active.maxPage, Math.round((hNum / totalApprox) * active.maxPage)));
+      const page = await fetchShamelaPage(sharhPrevFetch, active.shamelaBookId, estPage, active.titleAr);
+      return new Response(
+        JSON.stringify({
+          matched: true,
+          confidence: 'broad',
+          activeSharh: active,
+          availableSharhs: list,
+          page,
+          otherLocations: [{ pageId: estPage, vol: page.vol, printedPage: page.printedPage, headings: page.headings }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    const pageMatch = parsed.pathname.match(/^\/api\/sharh\/(\d+)\/page\/(\d+)$/);
+    if (pageMatch) {
+      const sBookId = Number(pageMatch[1]);
+      const pId = Number(pageMatch[2]);
+      const allSharhs = Object.values(SHARH_CATALOG).flat();
+      const found = allSharhs.find((s) => s.shamelaBookId === sBookId);
+      const page = await fetchShamelaPage(sharhPrevFetch, sBookId, pId, found?.titleAr ?? 'الشرح');
+      return new Response(JSON.stringify({ page }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    return sharhPrevFetch(input, init);
   };
 }
