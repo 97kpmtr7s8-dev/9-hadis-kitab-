@@ -89,7 +89,6 @@ function buildFallback(id: BookId): ClientBookIndex {
   }
   return { id, loaded: false, items, byNumber, sections: Array.from(secMap.values()).sort((a, b) => a.sectionNumber - b.sectionNumber) };
 }
-
 async function getJson(origFetch: typeof window.fetch, urls: string[]): Promise<any> {
   for (const u of urls) {
     try {
@@ -124,6 +123,85 @@ async function loadAhmadFull(origFetch: typeof window.fetch): Promise<ClientBook
     const items: IndexedItem[] = [];
     const byNumber = new Map<number, IndexedItem>();
     const counts = new Map<number, number>();
+    const bounds = new Map<number, { first: number; last: number }>();
+
+    for (const curated of CURATED_HADITHS.filter((h) => h.bookId === 'ahmad')) {
+      const ch = getAhmadChapter(curated.hadithNumber);
+      const rec: HadithRecord = {
+        ...curated,
+        sectionNumber: ch.id,
+        sectionName: ch.ar,
+        sectionNameTr: ch.tr,
+      };
+      const it: IndexedItem = {
+        record: rec,
+        normText: norm(`${rec.textTr} ${rec.textAr ?? ''} ${ch.tr}`),
+        normSection: norm(`${ch.tr} ${ch.ar}`),
+      };
+      items.push(it);
+      byNumber.set(rec.hadithNumber, it);
+      counts.set(ch.id, (counts.get(ch.id) ?? 0) + 1);
+      const b = bounds.get(ch.id);
+      bounds.set(ch.id, b ? { first: Math.min(b.first, rec.hadithNumber), last: Math.max(b.last, rec.hadithNumber) } : { first: rec.hadithNumber, last: rec.hadithNumber });
+    }
+
+    const lines = csvText.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i].replace(/^\uFEFF/, '');
+      if (!line) continue;
+      const sep = line.indexOf('","');
+      if (sep <= 1 || !line.startsWith('"') || !line.endsWith('"')) continue;
+      const num = Number(line.slice(1, sep));
+      if (!Number.isFinite(num) || num <= 0 || byNumber.has(num)) continue;
+      const rawAr = line.slice(sep + 3, -1).replace(/""/g, '"').trim();
+      if (!rawAr) continue;
+      const ch = getAhmadChapter(num);
+      const rec: HadithRecord = {
+        id: `ahmad:${num}`,
+        bookId: 'ahmad',
+        bookTitle: meta.title,
+        citationPrefix: meta.citationPrefix,
+        hadithNumber: num,
+        arabicNumber: num,
+        sectionNumber: ch.id,
+        sectionName: ch.ar,
+        sectionNameTr: ch.tr,
+        textTr: `${ch.tr} — Bu rivayet Müsned-i Ahmed b. Hanbel’in harekeli Arapça aslıyla arşivlenmiştir.`,
+        textAr: rawAr,
+      };
+      const it: IndexedItem = {
+        record: rec,
+        normText: norm(`${rawAr} ${ch.tr} ${ch.ar}`),
+        normSection: norm(`${ch.tr} ${ch.ar}`),
+      };
+      items.push(it);
+      byNumber.set(num, it);
+      counts.set(ch.id, (counts.get(ch.id) ?? 0) + 1);
+      const b = bounds.get(ch.id);
+      bounds.set(ch.id, b ? { first: Math.min(b.first, num), last: Math.max(b.last, num) } : { first: num, last: num });
+    }
+
+    items.sort((a, b) => a.record.hadithNumber - b.record.hadithNumber);
+    const sections: BookSectionInfo[] = AHMAD_CHAPTERS.map((ch) => {
+      const b = bounds.get(ch.id);
+      return {
+        sectionNumber: ch.id,
+        nameEn: ch.ar,
+        nameTr: ch.tr,
+        hadithCount: counts.get(ch.id) ?? 0,
+        firstHadith: b?.first ?? ch.firstHadith,
+        lastHadith: b?.last ?? ch.lastHadith,
+      };
+    });
+    const idx: ClientBookIndex = { id: 'ahmad', loaded: true, items, byNumber, sections };
+    bookIndices.set('ahmad', idx);
+    return idx;
+  } catch {
+    const fb = buildFallback('ahmad');
+    bookIndices.set('ahmad', fb);
+    return fb;
+  }
+}
 async function loadBook(origFetch: typeof window.fetch, id: BookId): Promise<ClientBookIndex> {
   const cached = bookIndices.get(id);
   if (cached?.loaded) return cached;
@@ -264,7 +342,6 @@ export async function getSectionHadithsDirect(bookId: BookId, sectionNumber: num
   const total = all.length, totalPages = Math.max(1, Math.ceil(total / pageSize)), safePage = Math.min(page, totalPages);
   return { results: all.slice((safePage - 1) * pageSize, safePage * pageSize), total, totalPages };
 }
-
 export async function getCategoriesDirect() {
   const origFetch = window.fetch.bind(window);
   await Promise.all(ALL_BOOKS.map((id) => loadBook(origFetch, id)));
