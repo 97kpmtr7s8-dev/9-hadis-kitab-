@@ -138,6 +138,7 @@ export const BooksDirectoryView: React.FC<BooksDirectoryViewProps> = ({
     if (builtin.length > 0) {
       setSections(builtin);
       setSectionsLoading(false);
+      if (selectedBookId === 'ahmad') return;
     } else {
       setSectionsLoading(true);
     }
