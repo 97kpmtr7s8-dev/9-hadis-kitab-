@@ -214,7 +214,17 @@ export async function getBookSectionsDirect(bookId: BookId) {
 
 export async function getSectionHadithsDirect(bookId: BookId, sectionNumber: number, page = 1, pageSize = 15) {
   const idx = await loadBook(window.fetch.bind(window), bookId);
-  const all = idx.items.filter((it) => (it.record.sectionNumber ?? 0) === sectionNumber).map((it) => it.record);
+  let all: HadithRecord[];
+  if (bookId === 'ahmad') {
+    const ch = AHMAD_CHAPTERS.find((c) => c.id === sectionNumber);
+    all = ch
+      ? idx.items
+          .filter((it) => it.record.hadithNumber >= ch.firstHadith && it.record.hadithNumber <= ch.lastHadith)
+          .map((it) => ({ ...it.record, sectionNumber: ch.id, sectionName: ch.ar, sectionNameTr: ch.tr }))
+      : [];
+  } else {
+    all = idx.items.filter((it) => (it.record.sectionNumber ?? 0) === sectionNumber).map((it) => it.record);
+  }
   const total = all.length, totalPages = Math.max(1, Math.ceil(total / pageSize)), safePage = Math.min(page, totalPages);
   return { results: all.slice((safePage - 1) * pageSize, safePage * pageSize), total, totalPages };
 }export async function getCategoriesDirect() {
