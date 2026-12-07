@@ -938,7 +938,7 @@ if (typeof window !== 'undefined') {
       const chains = nodes.length > 0
         ? [{ id: 'c-1', bookId: bId, hadithNumber: num, narrators: nodes, nodes }]
         : [];
-      return new Response(
+            return new Response(
         JSON.stringify({
           hadith: res.hadith,
           chains,
@@ -954,4 +954,4 @@ if (typeof window !== 'undefined') {
     }
     return isnadFixFetch(input, init);
   };
-}  };
+}
