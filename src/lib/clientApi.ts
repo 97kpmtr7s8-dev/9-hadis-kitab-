@@ -1,3 +1,4 @@
+
 import {
   AHMAD_CHAPTERS,
   BOOKS_BY_ID,
@@ -723,5 +724,49 @@ export function getQuizQuestionDirect() {
     correctBookId: target.bookId,
     options,
     explanation: `${target.bookTitle}, Hadis No: ${target.hadithNumber}`,
+  };
+}
+if (typeof window !== 'undefined') {
+  const prevFetch = window.fetch.bind(window);
+  window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    let pathname = '';
+    try {
+      pathname = new URL(u, window.location.origin).pathname;
+    } catch {
+      return prevFetch(input, init);
+    }
+    const m = pathname.match(/^\/api\/hadiths?\/([^/]+)\/(\d+)(?:\/(isnad-network|isnad|narrators|variants))?$/);
+    if (m) {
+      const bookId = decodeURIComponent(m[1]) as BookId;
+      const num = Number(m[2]);
+      const sub = m[3];
+      if (sub === 'variants') {
+        const v = await getHadithVariantsDirect(bookId, num);
+        return new Response(JSON.stringify(v), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      const res = await lookupHadithDirect(bookId, num);
+      if (sub) {
+        return new Response(
+          JSON.stringify({ hadith: res.hadith, nodes: [], edges: [], chain: [] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (!res.found || !res.hadith) {
+        return new Response(JSON.stringify({ error: 'Hadis metni yüklenemedi.' }), {
+          status: 404,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          hadith: res.hadith,
+          prevNumber: num > 1 ? num - 1 : null,
+          nextNumber: num + 1,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    return prevFetch(input, init);
   };
 }
