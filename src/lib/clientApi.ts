@@ -1,5 +1,6 @@
 
 
+
 import {
   AHMAD_CHAPTERS,
   BOOKS_BY_ID,
@@ -903,5 +904,54 @@ if (typeof window !== 'undefined') {
     }
 
     return sharhPrevFetch(input, init);
+  };
+if (typeof window !== 'undefined') {
+  const isnadFixFetch = window.fetch.bind(window);
+  window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    let pathname = '';
+    try {
+      pathname = new URL(u, window.location.origin).pathname;
+    } catch {
+      return isnadFixFetch(input, init);
+    }
+    const m = pathname.match(/^\/api\/(?:books\/)?hadiths?\/([^/]+)\/(\d+)\/(?:isnad-network|isnad|narrators)$/);
+    if (m) {
+      const bId = decodeURIComponent(m[1]) as BookId;
+      const num = Number(m[2]);
+      const res = await lookupHadithDirect(bId, num);
+      const text = res.hadith?.textAr || res.hadith?.textTr || '';
+      const rawParts = text
+        .split(/عن|حدثنا|أخبرنا|أنبأنا|قال|سمعت/g)
+        .map((s) => s.trim())
+        .filter((s) => s.length >= 3 && s.length <= 45)
+        .slice(0, 5);
+      const nodes = rawParts.map((name, idx) => ({
+        id: `n-${idx}`,
+        name,
+        nameTr: name,
+        nameAr: name,
+        tier: idx,
+        tabaqa: idx === 0 ? 'Sahâbî' : `Tabaka ${idx + 1}`,
+        hadithCount: 1,
+      }));
+      const chains = nodes.length > 0
+        ? [{ id: 'c-1', bookId: bId, hadithNumber: num, narrators: nodes, nodes }]
+        : [];
+      return new Response(
+        JSON.stringify({
+          hadith: res.hadith,
+          chains,
+          chain: nodes,
+          narrators: nodes,
+          nodes,
+          edges: [],
+          links: [],
+          totalChains: chains.length,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    return isnadFixFetch(input, init);
   };
 }
