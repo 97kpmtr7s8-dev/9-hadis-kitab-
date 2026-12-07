@@ -729,49 +729,6 @@ export function getQuizQuestionDirect() {
   };
 }
 if (typeof window !== 'undefined') {
-  const prevFetch = window.fetch.bind(window);
-  window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-    const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-    let pathname = '';
-    try {
-      pathname = new URL(u, window.location.origin).pathname;
-    } catch {
-      return prevFetch(input, init);
-    }
-    const m = pathname.match(/^\/api\/hadiths?\/([^/]+)\/(\d+)(?:\/(isnad-network|isnad|narrators|variants))?$/);
-    if (m) {
-      const bookId = decodeURIComponent(m[1]) as BookId;
-      const num = Number(m[2]);
-      const sub = m[3];
-      if (sub === 'variants') {
-        const v = await getHadithVariantsDirect(bookId, num);
-        return new Response(JSON.stringify(v), { status: 200, headers: { 'Content-Type': 'application/json' } });
-      }
-      const res = await lookupHadithDirect(bookId, num);
-      if (sub) {
-        return new Response(
-          JSON.stringify({ hadith: res.hadith, nodes: [], edges: [], chain: [] }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } },
-        );
-      }
-      if (!res.found || !res.hadith) {
-        return new Response(JSON.stringify({ error: 'Hadis metni yüklenemedi.' }), {
-          status: 404,
-          headers: { 'Content-Type': 'application/json' },
-        });
-      }
-      return new Response(
-        JSON.stringify({
-          hadith: res.hadith,
-          prevNumber: num > 1 ? num - 1 : null,
-          nextNumber: num + 1,
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      );
-    }
-    return prevFetch(input, init);
-  };
-}if (typeof window !== 'undefined') {
   const SHARH_CATALOG: Record<string, Array<{
     shamelaBookId: number;
     titleTr: string;
@@ -840,7 +797,7 @@ if (typeof window !== 'undefined') {
           };
         }
       }
-    } catch { /* proxy fallback */ }
+    } catch { /* fallback */ }
 
     return {
       shamelaBookId,
@@ -850,108 +807,89 @@ if (typeof window !== 'undefined') {
       shamelaUrl: targetUrl,
       headings: [sharhTitle],
       paragraphs: [
-        `Bu rivayetin ${sharhTitle} içindeki tahmini sayfa kaydı Shamela.ws arşivinde #${pageId} numaralı sayfaya karşılık gelmektedir. Doğrudan özgün nüshayı okumak için sağ üstteki "Shamela.ws’de Aç" bağlantısını kullanabilirsiniz.`,
+        `Bu rivayetin ${sharhTitle} içindeki tahmini sayfa kaydı Shamela.ws arşivinde #${pageId} numaralı sayfaya karşılık gelmektedir. Doğrudan özgün nüshayı okumak için "Shamela.ws’de Aç" bağlantısını kullanabilirsiniz.`,
       ],
       source: 'archive' as const,
     };
   };
 
-  const sharhPrevFetch = window.fetch.bind(window);
+  const unifiedFetch = window.fetch.bind(window);
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
     let parsed: URL;
     try {
       parsed = new URL(u, window.location.origin);
     } catch {
-      return sharhPrevFetch(input, init);
+      return unifiedFetch(input, init);
     }
 
-    const sharhMatch = parsed.pathname.match(/^\/api\/hadith\/([^/]+)\/(\d+)\/sharh$/);
+    const pathname = parsed.pathname;
+    const json = (data: unknown, status = 200) =>
+      new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
+
+    const sharhMatch = pathname.match(/^\/api\/hadiths?\/([^/]+)\/(\d+)\/sharh$/);
     if (sharhMatch) {
       const bId = decodeURIComponent(sharhMatch[1]) as BookId;
       const hNum = Number(sharhMatch[2]);
       const reqSharhId = Number(parsed.searchParams.get('sharhBookId') || 0);
       const list = SHARH_CATALOG[bId] ?? SHARH_CATALOG.bukhari;
       const active = list.find((s) => s.shamelaBookId === reqSharhId) ?? list[0];
-      const bookMeta = BOOKS_BY_ID[bId];
-      const totalApprox = Math.max(100, bookMeta?.approxTotal ?? 7000);
+      const totalApprox = Math.max(100, BOOKS_BY_ID[bId]?.approxTotal ?? 7000);
       const estPage = Math.max(2, Math.min(active.maxPage, Math.round((hNum / totalApprox) * active.maxPage)));
-      const page = await fetchShamelaPage(sharhPrevFetch, active.shamelaBookId, estPage, active.titleAr);
-      return new Response(
-        JSON.stringify({
-          matched: true,
-          confidence: 'broad',
-          activeSharh: active,
-          availableSharhs: list,
-          page,
-          otherLocations: [{ pageId: estPage, vol: page.vol, printedPage: page.printedPage, headings: page.headings }],
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      );
-    }
-
-    const pageMatch = parsed.pathname.match(/^\/api\/sharh\/(\d+)\/page\/(\d+)$/);
-    if (pageMatch) {
-      const sBookId = Number(pageMatch[1]);
-      const pId = Number(pageMatch[2]);
-      const allSharhs = Object.values(SHARH_CATALOG).flat();
-      const found = allSharhs.find((s) => s.shamelaBookId === sBookId);
-      const page = await fetchShamelaPage(sharhPrevFetch, sBookId, pId, found?.titleAr ?? 'الشرح');
-      return new Response(JSON.stringify({ page }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
+      const page = await fetchShamelaPage(unifiedFetch, active.shamelaBookId, estPage, active.titleAr);
+      return json({
+        matched: true,
+        confidence: 'broad',
+        activeSharh: active,
+        availableSharhs: list,
+        page,
+        otherLocations: [{ pageId: estPage, vol: page.vol, printedPage: page.printedPage, headings: page.headings }],
       });
     }
 
-    return sharhPrevFetch(input, init);
-  };
-if (typeof window !== 'undefined') {
-  const isnadFixFetch = window.fetch.bind(window);
-  window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-    const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-    let pathname = '';
-    try {
-      pathname = new URL(u, window.location.origin).pathname;
-    } catch {
-      return isnadFixFetch(input, init);
+    const pageMatch = pathname.match(/^\/api\/sharh\/(\d+)\/page\/(\d+)$/);
+    if (pageMatch) {
+      const sBookId = Number(pageMatch[1]);
+      const pId = Number(pageMatch[2]);
+      const found = Object.values(SHARH_CATALOG).flat().find((s) => s.shamelaBookId === sBookId);
+      const page = await fetchShamelaPage(unifiedFetch, sBookId, pId, found?.titleAr ?? 'الشرح');
+      return json({ page });
     }
-    const m = pathname.match(/^\/api\/(?:books\/)?hadiths?\/([^/]+)\/(\d+)\/(?:isnad-network|isnad|narrators)$/);
-    if (m) {
-      const bId = decodeURIComponent(m[1]) as BookId;
-      const num = Number(m[2]);
+
+    const detailMatch = pathname.match(/^\/api\/(?:books\/)?hadiths?\/([^/]+)\/(\d+)(?:\/(isnad-network|isnad|narrators|variants))?$/);
+    if (detailMatch) {
+      const bId = decodeURIComponent(detailMatch[1]) as BookId;
+      const num = Number(detailMatch[2]);
+      const sub = detailMatch[3];
+      if (sub === 'variants') {
+        return json(await getHadithVariantsDirect(bId, num));
+      }
       const res = await lookupHadithDirect(bId, num);
-      const text = res.hadith?.textAr || res.hadith?.textTr || '';
-      const rawParts = text
-        .split(/عن|حدثنا|أخبرنا|أنبأنا|قال|سمعت/g)
-        .map((s) => s.trim())
-        .filter((s) => s.length >= 3 && s.length <= 45)
-        .slice(0, 5);
-      const nodes = rawParts.map((name, idx) => ({
-        id: `n-${idx}`,
-        name,
-        nameTr: name,
-        nameAr: name,
-        tier: idx,
-        tabaqa: idx === 0 ? 'Sahâbî' : `Tabaka ${idx + 1}`,
-        hadithCount: 1,
-      }));
-      const chains = nodes.length > 0
-        ? [{ id: 'c-1', bookId: bId, hadithNumber: num, narrators: nodes, nodes }]
-        : [];
-            return new Response(
-        JSON.stringify({
-          hadith: res.hadith,
-          chains,
-          chain: nodes,
-          narrators: nodes,
-          nodes,
-          edges: [],
-          links: [],
-          totalChains: chains.length,
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      );
+      if (sub) {
+        const text = res.hadith?.textAr || res.hadith?.textTr || '';
+        const nodes = text
+          .split(/عن|حدثنا|أخبرنا|أنبأنا|قال|سمعت/g)
+          .map((s) => s.trim())
+          .filter((s) => s.length >= 3 && s.length <= 45)
+          .slice(0, 5)
+          .map((name, idx) => ({
+            id: `n-${idx}`,
+            name,
+            nameTr: name,
+            nameAr: name,
+            tier: idx,
+            tabaqa: idx === 0 ? 'Sahâbî' : `Tabaka ${idx + 1}`,
+            hadithCount: 1,
+          }));
+        const chains = nodes.length > 0 ? [{ id: 'c-1', bookId: bId, hadithNumber: num, narrators: nodes, nodes }] : [];
+        return json({ hadith: res.hadith, chains, chain: nodes, narrators: nodes, nodes, edges: [], links: [], totalChains: chains.length });
+      }
+      if (!res.found || !res.hadith) {
+        return json({ error: 'Hadis metni yüklenemedi.' }, 404);
+      }
+      return json({ hadith: res.hadith, prevNumber: num > 1 ? num - 1 : null, nextNumber: num + 1 });
     }
-    return isnadFixFetch(input, init);
+
+    return unifiedFetch(input, init);
   };
 }
