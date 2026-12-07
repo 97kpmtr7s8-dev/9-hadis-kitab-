@@ -954,4 +954,5 @@ if (typeof window !== 'undefined') {
     }
     return isnadFixFetch(input, init);
   };
+}  };
 }
