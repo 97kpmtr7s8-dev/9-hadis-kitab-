@@ -1,3 +1,4 @@
+
 import {
   AHMAD_CHAPTERS,
   BOOKS_BY_ID,
@@ -612,5 +613,104 @@ export function installClientApiInterceptor() {
     }
 
     return origFetch(input, init);
+  };
+}
+export async function getHadithDetailDirect(bookId: BookId, hadithNumber: number) {
+  const res = await lookupHadithDirect(bookId, hadithNumber);
+  return { hadith: res.hadith, found: res.found };
+}
+
+export async function getHadithVariantsDirect(bookId: BookId, hadithNumber: number) {
+  const res = await lookupHadithDirect(bookId, hadithNumber);
+  const seed = res.hadith?.textTr?.split(/\s+/).filter((w) => w.length >= 5).slice(0, 2).join(' ') ?? '';
+  if (!seed) return { sourceHadith: res.hadith, groups: [], totalVariants: 0 };
+  const search = await searchHadithsDirect({ q: seed, pageSize: 20 });
+  const groups = search.buckets
+    .map((b) => ({
+      bookId: b.book.id,
+      bookTitle: b.book.title,
+      shortTitle: b.book.shortTitle,
+      totalCount: b.totalCount,
+      matches: b.hadiths
+        .filter((h) => !(h.bookId === bookId && h.hadithNumber === hadithNumber))
+        .map((h) => ({
+          hadith: h,
+          similarityScore: 75,
+          similarityPct: 75,
+          matchType: 'manevi' as const,
+          sharedTerms: seed.split(' '),
+          matchedVia: 'tr' as const,
+        })),
+    }))
+    .filter((g) => g.matches.length > 0);
+  const totalVariants = groups.reduce((acc, g) => acc + g.matches.length, 0);
+  return { sourceHadith: res.hadith, groups, totalVariants };
+}
+
+export async function getNarratorStatsDirect() {
+  const origFetch = window.fetch.bind(window);
+  await Promise.all(ALL_BOOKS.map((id) => loadBook(origFetch, id)));
+  const sahabis = [
+    { id: 'ebu-hureyre', nameTr: 'Ebû Hüreyre (r.a.)', nameAr: 'أبو هريرة', needle: 'hureyre' },
+    { id: 'hz-aise', nameTr: 'Hz. Âişe (r.anhâ)', nameAr: 'عائشة', needle: 'aise' },
+    { id: 'ibn-omer', nameTr: 'Abdullah b. Ömer (r.a.)', nameAr: 'ابن عمر', needle: 'omer' },
+    { id: 'enes-b-malik', nameTr: 'Enes b. Mâlik (r.a.)', nameAr: 'أنس بن مالك', needle: 'enes' },
+    { id: 'ibn-abbas', nameTr: 'Abdullah b. Abbâs (r.a.)', nameAr: 'ابن عباس', needle: 'abbas' },
+    { id: 'cabir-b-abdullah', nameTr: 'Câbir b. Abdullah (r.a.)', nameAr: 'جابر بن عبد الله', needle: 'cabir' },
+    { id: 'ebu-said', nameTr: 'Ebû Saîd el-Hudrî (r.a.)', nameAr: 'أبو سعيد الخدري', needle: 'said' },
+    { id: 'ibn-mesud', nameTr: 'Abdullah b. Mes‘ûd (r.a.)', nameAr: 'ابن مسعود', needle: 'mesud' },
+  ];
+  let totalIndexedHadiths = 0;
+  for (const id of ALL_BOOKS) totalIndexedHadiths += bookIndices.get(id)?.items.length ?? 0;
+
+  const narrators = sahabis.map((s) => {
+    const byBook: Record<string, number> = {};
+    let totalCount = 0;
+    for (const id of ALL_BOOKS) {
+      let c = 0;
+      for (const it of bookIndices.get(id)?.items ?? []) {
+        if (it.normText.includes(s.needle)) c += 1;
+      }
+      byBook[id] = c;
+      totalCount += c;
+    }
+    return {
+      id: s.id,
+      nameTr: s.nameTr,
+      nameAr: s.nameAr,
+      totalCount,
+      byBook,
+    };
+  });
+
+  return { totalIndexedHadiths, narrators };
+}
+
+export async function getNarratorHadithsDirect(narratorId: string, page = 1, pageSize = 15, bookFilter?: string) {
+  const needle = narratorId.split('-').pop() ?? narratorId;
+  const res = await searchHadithsDirect({
+    narrator: needle,
+    book: bookFilter && bookFilter !== 'all' ? bookFilter : 'all',
+    page,
+    pageSize,
+  });
+  return { results: res.results, total: res.total, totalPages: res.totalPages };
+}
+
+export async function getQuizQuestionDirect() {
+  const idx = Math.floor(Math.random() * SPOTLIGHT_HADITHS.length);
+  const target = SPOTLIGHT_HADITHS[idx];
+  const others = KUTUBI_TISA_BOOKS.filter((b) => b.id !== target.bookId).slice(0, 3);
+  const options = [
+    { id: target.bookId, label: target.bookTitle },
+    ...others.map((b) => ({ id: b.id, label: b.title })),
+  ].sort(() => Math.random() - 0.5);
+  return {
+    id: `quiz-${Date.now()}`,
+    prompt: target.textTr,
+    arabicText: target.textAr,
+    correctBookId: target.bookId,
+    options,
+    explanation: `${target.bookTitle}, Hadis No: ${target.hadithNumber}`,
   };
 }
