@@ -67,24 +67,24 @@ export const NarratorStatsView: React.FC<NarratorStatsViewProps> = ({
   onCompare,
   onShare,
 }) => {
-  const [stats, setStats] = useState<NarratorStatsResponse | null>(null);
+  const [stats, setStats] = useState(null as NarratorStatsResponse | null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState(null as string | null);
 
-  const [selectedBook, setSelectedBook] = useState<BookId | 'all'>('all');
-  const [groupFilter, setGroupFilter] = useState<NarratorGroup | 'all'>('all');
-  const [chartMode, setChartMode] = useState<'stacked' | 'total'>('stacked');
-  const [topLimit, setTopLimit] = useState<12 | 20 | 99>(12);
-  const [hoveredNarratorId, setHoveredNarratorId] = useState<string | null>(null);
+  const [selectedBook, setSelectedBook] = useState('all' as BookId | 'all');
+  const [groupFilter, setGroupFilter] = useState('all' as NarratorGroup | 'all');
+  const [chartMode, setChartMode] = useState('stacked' as 'stacked' | 'total');
+  const [topLimit, setTopLimit] = useState(12 as 12 | 20 | 99);
+  const [hoveredNarratorId, setHoveredNarratorId] = useState(null as string | null);
 
-  const [activeNarratorId, setActiveNarratorId] = useState<string | null>(null);
-  const [drillBook, setDrillBook] = useState<BookId | 'all'>('all');
+  const [activeNarratorId, setActiveNarratorId] = useState(null as string | null);
+  const [drillBook, setDrillBook] = useState('all' as BookId | 'all');
   const [drillPage, setDrillPage] = useState(1);
-  const [drillData, setDrillData] = useState<NarratorHadithsResponse | null>(null);
+  const [drillData, setDrillData] = useState(null as NarratorHadithsResponse | null);
   const [drillLoading, setDrillLoading] = useState(false);
-  const [drillError, setDrillError] = useState<string | null>(null);
+  const [drillError, setDrillError] = useState(null as string | null);
 
-  const drillRef = useRef<HTMLElement | null>(null);
+  const drillRef = useRef(null as HTMLElement | null);
 
   useEffect(() => {
     let cancelled = false;
@@ -92,9 +92,58 @@ export const NarratorStatsView: React.FC<NarratorStatsViewProps> = ({
     setError(null);
 
     getNarratorStatsDirect()
-      .then((data) => {
+      .then((data: any) => {
         if (cancelled) return;
-        setStats(data as NarratorStatsResponse);
+        const narrators: NarratorStatItem[] = Array.isArray(data?.narrators) ? data.narrators : [];
+        const computedBookTotals: Record<string, number> = {};
+        let computedAttributed = 0;
+
+        for (const book of KUTUBI_TISA_BOOKS) {
+          computedBookTotals[book.id] = 0;
+        }
+        for (const n of narrators) {
+          const total = typeof n.totalCount === 'number' ? n.totalCount : 0;
+          computedAttributed += total;
+          if (n.byBook && typeof n.byBook === 'object') {
+            for (const book of KUTUBI_TISA_BOOKS) {
+              computedBookTotals[book.id] = (computedBookTotals[book.id] ?? 0) + (n.byBook[book.id] ?? 0);
+            }
+          }
+        }
+
+        const safeBookTotals = (data?.bookTotals && typeof data.bookTotals === 'object'
+          ? data.bookTotals
+          : computedBookTotals) as Record<BookId, number>;
+
+        const safeBookAttributedTotals = (data?.bookAttributedTotals && typeof data.bookAttributedTotals === 'object'
+          ? data.bookAttributedTotals
+          : computedBookTotals) as Record<BookId, number>;
+
+        const totalIndexed =
+          typeof data?.totalIndexedHadiths === 'number'
+            ? data.totalIndexedHadiths
+            : Object.values(safeBookTotals).reduce((a, b) => a + (Number(b) || 0), 0);
+
+        const totalAttributed =
+          typeof data?.totalAttributedHadiths === 'number'
+            ? data.totalAttributedHadiths
+            : computedAttributed;
+
+        const coveragePct =
+          typeof data?.attributionCoveragePct === 'number'
+            ? data.attributionCoveragePct
+            : totalIndexed > 0
+              ? Math.round((totalAttributed / totalIndexed) * 1000) / 10
+              : 0;
+
+        setStats({
+          narrators,
+          totalIndexedHadiths: totalIndexed,
+          totalAttributedHadiths: totalAttributed,
+          attributionCoveragePct: coveragePct,
+          bookTotals: safeBookTotals,
+          bookAttributedTotals: safeBookAttributedTotals,
+        } as NarratorStatsResponse);
         setLoading(false);
       })
       .catch((err) => {
@@ -141,13 +190,13 @@ export const NarratorStatsView: React.FC<NarratorStatsViewProps> = ({
     if (!stats) return [];
     const baseTotal =
       selectedBook === 'all'
-        ? stats.totalAttributedHadiths
-        : stats.bookAttributedTotals[selectedBook] || 1;
+        ? (stats.totalAttributedHadiths ?? 0)
+        : (stats.bookAttributedTotals?.[selectedBook] ?? 1) || 1;
 
-    return stats.narrators
+    return (Array.isArray(stats.narrators) ? stats.narrators : [])
       .filter((n) => (groupFilter === 'all' ? true : n.group === groupFilter))
       .map((n) => {
-        const displayCount = selectedBook === 'all' ? n.totalCount : n.byBook[selectedBook] ?? 0;
+        const displayCount = selectedBook === 'all' ? (n.totalCount ?? 0) : (n.byBook?.[selectedBook] ?? 0);
         const displayShare =
           baseTotal > 0 ? Math.round((displayCount / baseTotal) * 1000) / 10 : 0;
         return {
@@ -195,6 +244,14 @@ export const NarratorStatsView: React.FC<NarratorStatsViewProps> = ({
   };
 
   const topNarrator = rankedNarrators[0] ?? null;
+  const displayedTotalIndexed =
+    selectedBook === 'all'
+      ? (stats?.totalIndexedHadiths ?? 0)
+      : (stats?.bookTotals?.[selectedBook] ?? 0);
+  const displayedTotalAttributed =
+    selectedBook === 'all'
+      ? (stats?.totalAttributedHadiths ?? 0)
+      : (stats?.bookAttributedTotals?.[selectedBook] ?? 0);
   return (
     <div className="space-y-8">
       <div className="border-b border-stone-200 pb-6 dark:border-stone-800">
@@ -220,16 +277,16 @@ export const NarratorStatsView: React.FC<NarratorStatsViewProps> = ({
             <div>
               <dt className="text-xs text-stone-500 dark:text-stone-400">Taranan Toplam Rivayet</dt>
               <dd className="mt-1 font-display text-2xl font-semibold tabular-nums text-stone-900 dark:text-stone-100">
-                {(selectedBook === 'all' ? stats.totalIndexedHadiths : stats.bookTotals[selectedBook]).toLocaleString('tr-TR')}
+                {displayedTotalIndexed.toLocaleString('tr-TR')}
               </dd>
             </div>
             <div>
               <dt className="text-xs text-stone-500 dark:text-stone-400">Râvîsi Eşleşen Kayıt</dt>
               <dd className="mt-1 font-display text-2xl font-semibold tabular-nums text-[#14532D] dark:text-emerald-400">
-                {(selectedBook === 'all' ? stats.totalAttributedHadiths : stats.bookAttributedTotals[selectedBook]).toLocaleString('tr-TR')}
+                {displayedTotalAttributed.toLocaleString('tr-TR')}
                 {selectedBook === 'all' ? (
                   <span className="ml-1.5 font-sans text-xs font-normal text-stone-500 dark:text-stone-400">
-                    (%{stats.attributionCoveragePct})
+                    (%{stats.attributionCoveragePct ?? 0})
                   </span>
                 ) : null}
               </dd>
@@ -388,7 +445,7 @@ export const NarratorStatsView: React.FC<NarratorStatsViewProps> = ({
                             {selectedBook === 'all' && chartMode === 'stacked' ? (
                               <div className="relative flex h-full overflow-hidden rounded-[2px]" style={{ width: `${pctWidth}%` }}>
                                 {KUTUBI_TISA_BOOKS.map((book) => {
-                                  const count = item.byBook[book.id] ?? 0;
+                                  const count = item.byBook?.[book.id] ?? 0;
                                   if (count <= 0) return null;
                                   return <span key={book.id} style={{ width: `${(count / item.displayCount) * 100}%`, backgroundColor: BOOK_BAR_COLORS[book.id] }} className="h-full border-r border-white/15 last:border-r-0" />;
                                 })}
@@ -415,25 +472,29 @@ export const NarratorStatsView: React.FC<NarratorStatsViewProps> = ({
                 <div>
                   <div className="border-b border-stone-100 pb-4 dark:border-stone-800">
                     <p className="text-[11px] font-medium text-stone-500 dark:text-stone-400">
-                      <span>{GROUP_LABELS[inspectedNarrator.group]}</span>
-                      <span className="mx-1.5 text-stone-300 dark:text-stone-600">·</span>
-                      <span>{inspectedNarrator.deathHijri}</span>
+                      <span>{GROUP_LABELS[inspectedNarrator.group] ?? inspectedNarrator.group}</span>
+                      {inspectedNarrator.deathHijri ? (
+                        <>
+                          <span className="mx-1.5 text-stone-300 dark:text-stone-600">·</span>
+                          <span>{inspectedNarrator.deathHijri}</span>
+                        </>
+                      ) : null}
                     </p>
                     <h3 className="font-display mt-1 text-2xl font-semibold text-stone-900 dark:text-stone-100">{inspectedNarrator.nameTr}</h3>
-                    <p lang="ar" dir="rtl" className="font-arabic mt-1 text-right text-lg text-[#854D0E] dark:text-amber-400">{inspectedNarrator.nameAr}</p>
-                    <p className="mt-2 text-xs leading-relaxed text-stone-600 dark:text-stone-400">{inspectedNarrator.roleNote}</p>
+                    {inspectedNarrator.nameAr ? <p lang="ar" dir="rtl" className="font-arabic mt-1 text-right text-lg text-[#854D0E] dark:text-amber-400">{inspectedNarrator.nameAr}</p> : null}
+                    {inspectedNarrator.roleNote ? <p className="mt-2 text-xs leading-relaxed text-stone-600 dark:text-stone-400">{inspectedNarrator.roleNote}</p> : null}
                   </div>
 
                   <div className="mt-4">
                     <div className="mb-2.5 flex items-baseline justify-between text-xs">
                       <span className="font-medium text-stone-700 dark:text-stone-300">Dokuz Kitaba Göre Dağılım</span>
-                      <span className="tabular-nums font-semibold text-[#14532D] dark:text-emerald-400">{inspectedNarrator.totalCount.toLocaleString('tr-TR')} rivayet</span>
+                      <span className="tabular-nums font-semibold text-[#14532D] dark:text-emerald-400">{(inspectedNarrator.totalCount ?? 0).toLocaleString('tr-TR')} rivayet</span>
                     </div>
 
                     <div className="space-y-2">
                       {KUTUBI_TISA_BOOKS.map((book) => {
-                        const count = inspectedNarrator.byBook[book.id] ?? 0;
-                        const maxForNarrator = Math.max(1, ...KUTUBI_TISA_BOOKS.map((b) => inspectedNarrator.byBook[b.id] ?? 0));
+                        const count = inspectedNarrator.byBook?.[book.id] ?? 0;
+                        const maxForNarrator = Math.max(1, ...KUTUBI_TISA_BOOKS.map((b) => inspectedNarrator.byBook?.[b.id] ?? 0));
                         const barW = count > 0 ? Math.max(3, (count / maxForNarrator) * 100) : 0;
                         return (
                           <button key={book.id} type="button" disabled={count === 0} onClick={() => handleSelectNarrator(inspectedNarrator, book.id)} className="group grid w-full grid-cols-[118px_minmax(0,1fr)_52px] items-center gap-2 text-left text-xs disabled:opacity-40">
@@ -467,9 +528,9 @@ export const NarratorStatsView: React.FC<NarratorStatsViewProps> = ({
                   <p className="text-xs text-stone-500 dark:text-stone-400">Seçili Râvînin Kütüb-i Tis’a Rivayetleri</p>
                   <div className="mt-1 flex flex-wrap items-baseline gap-3">
                     <h2 className="font-display text-3xl font-semibold text-stone-900 dark:text-stone-100">
-                      {drillData?.narrator.nameTr ?? stats.narrators.find((n) => n.id === activeNarratorId)?.nameTr}
+                      {drillData?.narrator?.nameTr ?? stats.narrators.find((n) => n.id === activeNarratorId)?.nameTr}
                     </h2>
-                    {drillData?.narrator.nameAr ? <span lang="ar" dir="rtl" className="font-arabic text-xl text-[#854D0E] dark:text-amber-400">{drillData.narrator.nameAr}</span> : null}
+                    {drillData?.narrator?.nameAr ? <span lang="ar" dir="rtl" className="font-arabic text-xl text-[#854D0E] dark:text-amber-400">{drillData.narrator.nameAr}</span> : null}
                   </div>
                 </div>
                 <button type="button" onClick={() => setActiveNarratorId(null)} className="inline-flex items-center gap-1 rounded-md border border-stone-200 bg-stone-50 px-2.5 py-1.5 text-xs font-medium text-stone-600 transition-colors hover:bg-stone-100 hover:text-stone-900 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-300">
@@ -481,10 +542,10 @@ export const NarratorStatsView: React.FC<NarratorStatsViewProps> = ({
               {drillData ? (
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button type="button" onClick={() => { setDrillBook('all'); setDrillPage(1); }} className={`rounded-md border px-2.5 py-1 text-xs font-medium tabular-nums whitespace-nowrap transition-colors ${drillBook === 'all' ? 'border-[#14532D] bg-[#14532D] text-white dark:border-emerald-700 dark:bg-emerald-800' : 'border-stone-200 bg-white text-stone-600 hover:border-stone-300 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-300'}`}>
-                    Tümü ({drillData.narrator.totalCount.toLocaleString('tr-TR')})
+                    Tümü ({(drillData.narrator?.totalCount ?? drillData.total ?? 0).toLocaleString('tr-TR')})
                   </button>
                   {KUTUBI_TISA_BOOKS.map((book) => {
-                    const cnt = drillData.bookCounts[book.id] ?? 0;
+                    const cnt = drillData.bookCounts?.[book.id] ?? 0;
                     if (cnt === 0) return null;
                     return (
                       <button key={book.id} type="button" onClick={() => { setDrillBook(book.id); setDrillPage(1); }} className={`rounded-md border px-2.5 py-1 text-xs font-medium tabular-nums whitespace-nowrap transition-colors ${drillBook === book.id ? 'border-[#14532D] bg-[#14532D] text-white dark:border-emerald-700 dark:bg-emerald-800' : 'border-stone-200 bg-white text-stone-600 hover:border-stone-300 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-300'}`}>
@@ -502,7 +563,7 @@ export const NarratorStatsView: React.FC<NarratorStatsViewProps> = ({
                   <Loader2 className="h-4 w-4 animate-spin text-[#14532D] dark:text-emerald-400" />
                   <span>Rivayetler getiriliyor…</span>
                 </div>
-              ) : drillData && drillData.results.length > 0 ? (
+              ) : drillData && Array.isArray(drillData.results) && drillData.results.length > 0 ? (
                 <>
                   <div className="space-y-4">
                     {drillData.results.map((hadith) => (
@@ -518,16 +579,16 @@ export const NarratorStatsView: React.FC<NarratorStatsViewProps> = ({
                       />
                     ))}
                   </div>
-                  {drillData.totalPages > 1 ? (
+                  {(drillData.totalPages ?? 1) > 1 ? (
                     <div className="flex items-center justify-between border-t border-stone-200 pt-4 dark:border-stone-800">
                       <button type="button" disabled={drillPage <= 1} onClick={() => setDrillPage((p) => Math.max(1, p - 1))} className="inline-flex items-center gap-1.5 rounded-md border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-100 disabled:opacity-40 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-300">
                         <ChevronLeft className="h-3.5 w-3.5" />
                         <span>Önceki</span>
                       </button>
                       <span className="text-xs tabular-nums text-stone-500 dark:text-stone-400">
-                        Sayfa {drillData.page} / {drillData.totalPages} (Toplam {drillData.total.toLocaleString('tr-TR')} rivayet)
+                        Sayfa {drillData.page ?? drillPage} / {drillData.totalPages} (Toplam {(drillData.total ?? 0).toLocaleString('tr-TR')} rivayet)
                       </span>
-                      <button type="button" disabled={drillPage >= drillData.totalPages} onClick={() => setDrillPage((p) => Math.min(drillData.totalPages, p + 1))} className="inline-flex items-center gap-1.5 rounded-md border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-100 disabled:opacity-40 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-300">
+                      <button type="button" disabled={drillPage >= (drillData.totalPages ?? 1)} onClick={() => setDrillPage((p) => Math.min(drillData.totalPages ?? 1, p + 1))} className="inline-flex items-center gap-1.5 rounded-md border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-100 disabled:opacity-40 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-300">
                         <span>Sonraki</span>
                         <ChevronRight className="h-3.5 w-3.5" />
                       </button>
@@ -568,7 +629,7 @@ export const NarratorStatsView: React.FC<NarratorStatsViewProps> = ({
                         </button>
                       </td>
                       {KUTUBI_TISA_BOOKS.map((book) => {
-                        const count = item.byBook[book.id] ?? 0;
+                        const count = item.byBook?.[book.id] ?? 0;
                         return (
                           <td key={book.id} className="px-2.5 py-3 text-right tabular-nums">
                             {count > 0 ? (
@@ -582,7 +643,7 @@ export const NarratorStatsView: React.FC<NarratorStatsViewProps> = ({
                         );
                       })}
                       <td className="py-3 pl-3 pr-6 text-right font-semibold tabular-nums text-[#14532D] dark:text-emerald-400">
-                        {item.totalCount.toLocaleString('tr-TR')}
+                        {(item.totalCount ?? 0).toLocaleString('tr-TR')}
                       </td>
                     </tr>
                   ))}
