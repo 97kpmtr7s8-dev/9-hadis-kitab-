@@ -13,6 +13,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { BOOKS_BY_ID, KUTUBI_TISA_BOOKS } from '../data/booksMeta.ts';
+import { getHadithIsnadNetworkDirect } from '../lib/clientApi.ts';
 import type {
   BookId,
   HadithIsnadNetworkResponse,
@@ -160,14 +161,16 @@ function getRolePalette(dark: boolean): Record<IsnadNodeRole, RoleVisualTheme> {
 }
 
 function formatCompactCount(n: number): string {
-  if (n >= 10000) return `${(n / 1000).toFixed(0)}B`;
-  if (n >= 1000) return `${(n / 1000).toFixed(1).replace('.', ',')}B`;
-  return String(n);
+  const safe = Number(n) || 0;
+  if (safe >= 10000) return `${(safe / 1000).toFixed(0)}B`;
+  if (safe >= 1000) return `${(safe / 1000).toFixed(1).replace('.', ',')}B`;
+  return String(safe);
 }
 
 function truncateNodeLabel(name: string, maxLen = 22): string {
-  if (name.length <= maxLen) return name;
-  return `${name.slice(0, maxLen - 1).trimEnd()}…`;
+  const safe = String(name ?? '');
+  if (safe.length <= maxLen) return safe;
+  return `${safe.slice(0, maxLen - 1).trimEnd()}…`;
 }
 
 export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
@@ -176,29 +179,28 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
   onNavigateHadith,
   sectionRef,
 }) => {
-  const [data, setData] = useState<HadithIsnadNetworkResponse | null>(null);
+  const [data, setData] = useState(null as HadithIsnadNetworkResponse | null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState(null as string | null);
 
-  const [layoutMode, setLayoutMode] = useState<LayoutMode>('layered');
+  const [layoutMode, setLayoutMode] = useState('layered' as LayoutMode);
   const [showBookHubs, setShowBookHubs] = useState(false);
   const [showEdgeLabels, setShowEdgeLabels] = useState(true);
   const [expanded, setExpanded] = useState(false);
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
-  const [hoverCard, setHoverCard] = useState<HoverCardState | null>(null);
-  const [isDark, setIsDark] = useState<boolean>(() =>
+  const [selectedNodeId, setSelectedNodeId] = useState(null as string | null);
+  const [hoverCard, setHoverCard] = useState(null as HoverCardState | null);
+  const [isDark, setIsDark] = useState(() =>
     typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') : false,
   );
 
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const svgRef = useRef<SVGSVGElement | null>(null);
-  const zoomBehaviorRef = useRef<d3.ZoomBehavior<SVGSVGElement, unknown> | null>(null);
-  const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>({
+  const containerRef = useRef(null as HTMLDivElement | null);
+  const svgRef = useRef(null as SVGSVGElement | null);
+  const zoomBehaviorRef = useRef(null as d3.ZoomBehavior<SVGSVGElement, unknown> | null);
+  const [viewportSize, setViewportSize] = useState({
     width: 760,
     height: 410,
   });
 
-  // Track light/dark theme toggles on <html>
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const root = document.documentElement;
@@ -209,7 +211,6 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
     return () => observer.disconnect();
   }, []);
 
-  // Measure SVG container responsively
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -228,32 +229,67 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
     return () => ro.disconnect();
   }, [expanded]);
 
-  // Fetch isnad network data whenever selected hadith changes
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
     setHoverCard(null);
 
-    fetch(`/api/hadith/${bookId}/${hadithNumber}/isnad-network`)
-      .then(async (res) => {
-        if (!res.ok) {
-          const payload = await res.json().catch(() => ({}));
-          throw new Error(payload.error || 'İsnâd ağı yüklenemedi.');
-        }
-        return (await res.json()) as HadithIsnadNetworkResponse;
-      })
-      .then((payload) => {
+    getHadithIsnadNetworkDirect(bookId, hadithNumber)
+      .then((raw: any) => {
         if (cancelled) return;
-        setData(payload);
-        // Default-select the Sahâbî narrator or highest-frequency non-prophet/non-compiler narrator
-        const narratorsOnly = payload.nodes.filter(
+        const safeNodes: IsnadGraphNode[] = (Array.isArray(raw?.nodes) ? raw.nodes : []).map((n: any, idx: number) => ({
+          ...n,
+          id: String(n.id ?? `node-${idx}`),
+          nameTr: String(n.nameTr ?? n.name ?? 'Râvî'),
+          nameAr: String(n.nameAr ?? ''),
+          role: (n.role ?? 'seyh') as IsnadNodeRole,
+          roleLabelTr: String(n.roleLabelTr ?? 'Râvî'),
+          tabakaIndex: typeof n.tabakaIndex === 'number' ? n.tabakaIndex : idx,
+          chainIndices: Array.isArray(n.chainIndices) ? n.chainIndices : [0],
+          totalOccurrences: typeof n.totalOccurrences === 'number' ? n.totalOccurrences : 1,
+          booksCovered: typeof n.booksCovered === 'number' ? n.booksCovered : 1,
+          byBook: n.byBook && typeof n.byBook === 'object' ? n.byBook : ({} as Record<BookId, number>),
+          sampleHadiths: Array.isArray(n.sampleHadiths) ? n.sampleHadiths : [],
+        }));
+
+        const safeEdges: IsnadGraphEdge[] = (Array.isArray(raw?.edges) ? raw.edges : []).map((e: any, idx: number) => ({
+          ...e,
+          id: String(e.id ?? `edge-${idx}`),
+          source: String(e.source ?? ''),
+          target: String(e.target ?? ''),
+          chainIndex: typeof e.chainIndex === 'number' ? e.chainIndex : 0,
+          transmissionTermAr: String(e.transmissionTermAr ?? 'عن'),
+          transmissionTermTr: String(e.transmissionTermTr ?? 'An'),
+          transmissionCategory: e.transmissionCategory ?? 'standard',
+          corpusCoOccurrences: typeof e.corpusCoOccurrences === 'number' ? e.corpusCoOccurrences : 1,
+        }));
+
+        const normalizedPayload: HadithIsnadNetworkResponse = {
+          bookId: raw?.bookId ?? bookId,
+          hadithNumber: raw?.hadithNumber ?? hadithNumber,
+          citation: String(raw?.citation ?? `${BOOKS_BY_ID[bookId]?.shortTitle ?? bookId} #${hadithNumber}`),
+          chainCount: typeof raw?.chainCount === 'number' ? raw.chainCount : 1,
+          totalIndexedCorpus:
+            typeof raw?.totalIndexedCorpus === 'number'
+              ? raw.totalIndexedCorpus
+              : typeof raw?.totalCorpus === 'number'
+                ? raw.totalCorpus
+                : 0,
+          nodes: safeNodes,
+          edges: safeEdges,
+          rawIsnadAr: raw?.rawIsnadAr ?? '',
+          sourceChannel: raw?.sourceChannel ?? 'turkish-fallback',
+        };
+
+        setData(normalizedPayload);
+        const narratorsOnly = safeNodes.filter(
           (n) => n.role !== 'prophet' && n.role !== 'compiler' && n.role !== 'book',
         );
         const preferred =
           narratorsOnly.find((n) => n.role === 'sahabi') ??
           [...narratorsOnly].sort((a, b) => b.totalOccurrences - a.totalOccurrences)[0] ??
-          payload.nodes[0];
+          safeNodes[0];
         setSelectedNodeId(preferred?.id ?? null);
         setLoading(false);
       })
@@ -268,25 +304,23 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
     };
   }, [bookId, hadithNumber]);
 
-  // Build active graph (base isnâd chain + optional Kütüb-i Tis'a cross-book frequency hubs)
   const activeGraph = useMemo(() => {
     if (!data) return null;
-    const nodes: IsnadGraphNode[] = [...data.nodes];
-    const edges: IsnadGraphEdge[] = [...data.edges];
+    const nodes: IsnadGraphNode[] = [...(data.nodes ?? [])];
+    const edges: IsnadGraphEdge[] = [...(data.edges ?? [])];
 
     if (showBookHubs) {
-      const maxTabaka = Math.max(...data.nodes.map((n) => n.tabakaIndex), 2);
-      const narratorNodes = data.nodes.filter(
+      const maxTabaka = Math.max(...nodes.map((n) => n.tabakaIndex), 2);
+      const narratorNodes = nodes.filter(
         (n) => n.role !== 'prophet' && n.role !== 'compiler' && n.role !== 'book',
       );
-      const bookNodeAdded = new Set<BookId>();
+      const bookNodeAdded = new Set() as Set<BookId>;
 
       for (const nar of narratorNodes) {
-        // Attach up to top 4 cross-books per narrator (excluding the current book if already represented by compiler)
         const crossBooks = KUTUBI_TISA_BOOKS.filter(
-          (b) => b.id !== data.bookId && (nar.byBook[b.id] ?? 0) > 0,
+          (b) => b.id !== data.bookId && (nar.byBook?.[b.id] ?? 0) > 0,
         )
-          .sort((a, b) => (nar.byBook[b.id] ?? 0) - (nar.byBook[a.id] ?? 0))
+          .sort((a, b) => (nar.byBook?.[b.id] ?? 0) - (nar.byBook?.[a.id] ?? 0))
           .slice(0, 4);
 
         for (const bMeta of crossBooks) {
@@ -294,7 +328,7 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
           if (!bookNodeAdded.has(bMeta.id)) {
             bookNodeAdded.add(bMeta.id);
             const totalForThisChain = narratorNodes.reduce(
-              (acc, n) => acc + (n.byBook[bMeta.id] ?? 0),
+              (acc, n) => acc + (n.byBook?.[bMeta.id] ?? 0),
               0,
             );
             const byBookSingle = KUTUBI_TISA_BOOKS.reduce(
@@ -321,7 +355,7 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
             });
           }
 
-          const freqInBook = nar.byBook[bMeta.id] ?? 0;
+          const freqInBook = nar.byBook?.[bMeta.id] ?? 0;
           edges.push({
             id: `${nar.id}->${bNodeId}`,
             source: nar.id,
@@ -360,7 +394,6 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
     return { incoming, outgoing };
   }, [activeGraph, selectedNode]);
 
-  // Zoom toolbar handlers
   const handleZoomBy = useCallback((factor: number) => {
     if (!svgRef.current || !zoomBehaviorRef.current) return;
     d3.select(svgRef.current)
@@ -376,8 +409,6 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
       .duration(260)
       .call(zoomBehaviorRef.current.transform, d3.zoomIdentity);
   }, []);
-
-  // Main D3 SVG rendering & simulation lifecycle
   useEffect(() => {
     if (!activeGraph || !svgRef.current) return;
 
@@ -390,15 +421,15 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
 
     const narratorCounts = activeGraph.nodes
       .filter((n) => n.role !== 'prophet' && n.role !== 'compiler' && n.role !== 'book')
-      .map((n) => n.totalOccurrences);
+      .map((n) => n.totalOccurrences ?? 0);
     const maxFreq = Math.max(10, ...narratorCounts);
 
     const radiusScale = d3.scaleSqrt().domain([1, maxFreq]).range([16, 30]).clamp(true);
 
-    const maxCoOcc = Math.max(10, ...activeGraph.edges.map((e) => e.corpusCoOccurrences));
+    const maxCoOcc = Math.max(10, ...activeGraph.edges.map((e) => e.corpusCoOccurrences ?? 0));
     const edgeWidthScale = d3.scaleSqrt().domain([1, maxCoOcc]).range([1.5, 4.2]).clamp(true);
 
-    const maxTabaka = Math.max(1, ...activeGraph.nodes.map((n) => n.tabakaIndex));
+    const maxTabaka = Math.max(1, ...activeGraph.nodes.map((n) => n.tabakaIndex ?? 0));
     const padX = 76;
     const padY = 58;
     const usableW = Math.max(260, width - padX * 2);
@@ -406,8 +437,7 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
     const tabakaX = (t: number) =>
       maxTabaka === 0 ? width / 2 : padX + (t / maxTabaka) * usableW;
 
-    // Group nodes by tabaka to seed clean non-overlapping initial Y coordinates
-    const byTabaka = new Map<number, IsnadGraphNode[]>();
+    const byTabaka = new Map() as Map<number, IsnadGraphNode[]>;
     for (const n of activeGraph.nodes) {
       const bucket = byTabaka.get(n.tabakaIndex) ?? [];
       bucket.push(n);
@@ -415,7 +445,7 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
     }
 
     const simNodes: SimNode[] = activeGraph.nodes.map((n) => {
-      let radius = radiusScale(Math.max(1, n.totalOccurrences));
+      let radius = radiusScale(Math.max(1, n.totalOccurrences ?? 1));
       if (n.role === 'prophet') radius = 26;
       else if (n.role === 'compiler') radius = 24;
       else if (n.role === 'book') radius = 16;
@@ -449,7 +479,6 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
         target: e.target,
       }));
 
-    // Defs: directional arrowheads for standard, highlighted, and crossbook edges
     const defs = svg.append('defs');
     const createArrowMarker = (id: string, color: string) => {
       defs
@@ -479,7 +508,6 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
 
     const rootG = svg.append('g').attr('class', 'isnad-graph-root');
 
-    // Subtle archival tabaka column guides in Layered mode
     if (layoutMode === 'layered') {
       const guidesG = rootG.append('g').attr('class', 'tabaka-guides');
       const uniqueTabakas = Array.from(byTabaka.keys()).sort((a, b) => a - b);
@@ -519,53 +547,49 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
       }
     }
 
-    // Zoom & pan behavior
     const zoom = d3
-      .zoom<SVGSVGElement, unknown>()
+      .zoom()
       .scaleExtent([0.55, 2.6])
       .on('zoom', (event) => {
         rootG.attr('transform', event.transform.toString());
-      });
+      }) as d3.ZoomBehavior<SVGSVGElement, unknown>;
     zoomBehaviorRef.current = zoom;
     svg.call(zoom);
 
-    // Adjacency lookup for hover highlighting
-    const neighborsMap = new Map<string, Set<string>>();
+    const neighborsMap = new Map() as Map<string, Set<string>>;
     for (const n of simNodes) neighborsMap.set(n.id, new Set([n.id]));
     for (const l of simLinks) {
       neighborsMap.get(l.sourceId)?.add(l.targetId);
       neighborsMap.get(l.targetId)?.add(l.sourceId);
     }
 
-    // Draw edges layer
     const linkGroup = rootG.append('g').attr('class', 'isnad-links');
     const linkPaths = linkGroup
-      .selectAll<SVGPathElement, SimLink>('path')
+      .selectAll('path')
       .data(simLinks)
       .join('path')
       .attr('fill', 'none')
-      .attr('stroke', (d) =>
+      .attr('stroke', (d: SimLink) =>
         d.data.transmissionCategory === 'crossbook' ? edgeColorCross : edgeColorDefault,
       )
-      .attr('stroke-width', (d) =>
+      .attr('stroke-width', (d: SimLink) =>
         d.data.transmissionCategory === 'crossbook'
           ? 1.25
-          : edgeWidthScale(d.data.corpusCoOccurrences),
+          : edgeWidthScale(d.data.corpusCoOccurrences ?? 1),
       )
-      .attr('stroke-dasharray', (d) =>
+      .attr('stroke-dasharray', (d: SimLink) =>
         d.data.transmissionCategory === 'crossbook' ? '4 4' : 'none',
       )
-      .attr('stroke-opacity', (d) => (d.data.transmissionCategory === 'crossbook' ? 0.65 : 0.85))
-      .attr('marker-end', (d) =>
+      .attr('stroke-opacity', (d: SimLink) => (d.data.transmissionCategory === 'crossbook' ? 0.65 : 0.85))
+      .attr('marker-end', (d: SimLink) =>
         d.data.transmissionCategory === 'crossbook'
           ? 'url(#isnad-arrow-cross)'
           : 'url(#isnad-arrow-default)',
       )
       .style('cursor', 'pointer');
 
-    // Invisible wider hit-target path for effortless edge hover
     const linkHitPaths = linkGroup
-      .selectAll<SVGPathElement, SimLink>('path.edge-hit')
+      .selectAll('path.edge-hit')
       .data(simLinks)
       .join('path')
       .attr('class', 'edge-hit')
@@ -574,10 +598,9 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
       .attr('stroke-width', 14)
       .style('cursor', 'pointer');
 
-    // Edge midpoint transmission term labels (unboxed text with clean halo)
     const linkLabelGroup = rootG.append('g').attr('class', 'isnad-link-labels');
     const linkLabels = linkLabelGroup
-      .selectAll<SVGTextElement, SimLink>('text')
+      .selectAll('text')
       .data(
         showEdgeLabels
           ? simLinks.filter((l) => l.data.transmissionCategory !== 'crossbook')
@@ -593,66 +616,62 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
       .attr('stroke-width', 3.5)
       .attr('stroke-linejoin', 'round')
       .style('pointer-events', 'none')
-      .text((d) => d.data.transmissionTermTr.split(' ')[0]);
+      .text((d: SimLink) => String(d.data.transmissionTermTr ?? '').split(' ')[0]);
 
-    // Draw nodes layer
     const nodeGroup = rootG.append('g').attr('class', 'isnad-nodes');
     const nodeG = nodeGroup
-      .selectAll<SVGGElement, SimNode>('g')
+      .selectAll('g')
       .data(simNodes)
       .join('g')
       .style('cursor', 'grab');
 
-    // Outer scholarly double-ring for high-coverage cross-book narrators (6+ books) or Prophet/Selected
     nodeG
       .append('circle')
       .attr('class', 'node-outer-ring')
-      .attr('r', (d) => d.radius + 4.5)
+      .attr('r', (d: SimNode) => d.radius + 4.5)
       .attr('fill', 'none')
-      .attr('stroke', (d) => {
+      .attr('stroke', (d: SimNode) => {
         if (d.id === selectedNodeId) return edgeColorActive;
-        if (d.data.role === 'prophet' || d.data.booksCovered >= 6) {
-          return palette[d.data.role].stroke;
+        const theme = palette[d.data.role] ?? palette.seyh;
+        if (d.data.role === 'prophet' || (d.data.booksCovered ?? 0) >= 6) {
+          return theme.stroke;
         }
         return 'transparent';
       })
-      .attr('stroke-width', (d) => (d.id === selectedNodeId ? 2.2 : 1.1))
-      .attr('stroke-opacity', (d) => (d.id === selectedNodeId ? 1 : 0.45))
-      .attr('stroke-dasharray', (d) => (d.id === selectedNodeId ? 'none' : '3 2'));
+      .attr('stroke-width', (d: SimNode) => (d.id === selectedNodeId ? 2.2 : 1.1))
+      .attr('stroke-opacity', (d: SimNode) => (d.id === selectedNodeId ? 1 : 0.45))
+      .attr('stroke-dasharray', (d: SimNode) => (d.id === selectedNodeId ? 'none' : '3 2'));
 
-    // Primary node circle
     nodeG
       .append('circle')
       .attr('class', 'node-main-circle')
-      .attr('r', (d) => d.radius)
-      .attr('fill', (d) => palette[d.data.role].fill)
-      .attr('stroke', (d) =>
-        d.id === selectedNodeId ? edgeColorActive : palette[d.data.role].stroke,
+      .attr('r', (d: SimNode) => d.radius)
+      .attr('fill', (d: SimNode) => (palette[d.data.role] ?? palette.seyh).fill)
+      .attr('stroke', (d: SimNode) =>
+        d.id === selectedNodeId ? edgeColorActive : (palette[d.data.role] ?? palette.seyh).stroke,
       )
-      .attr('stroke-width', (d) => (d.id === selectedNodeId ? 2.8 : 1.6));
+      .attr('stroke-width', (d: SimNode) => (d.id === selectedNodeId ? 2.8 : 1.6));
 
-    // Inner metric text (frequency count across Kütüb-i Tis'a or crisp glyph for source)
     nodeG
       .append('text')
       .attr('text-anchor', 'middle')
       .attr('dominant-baseline', 'central')
-      .attr('font-size', (d) => (d.data.role === 'prophet' ? '13px' : d.radius >= 24 ? '11px' : '9.5px'))
+      .attr('font-size', (d: SimNode) => (d.data.role === 'prophet' ? '13px' : d.radius >= 24 ? '11px' : '9.5px'))
       .attr('font-weight', '600')
-      .attr('fill', (d) => palette[d.data.role].textFill)
+      .attr('fill', (d: SimNode) => (palette[d.data.role] ?? palette.seyh).textFill)
       .style('font-variant-numeric', 'tabular-nums')
       .style('pointer-events', 'none')
-      .text((d) => {
+      .text((d: SimNode) => {
         if (d.data.role === 'prophet') return 'ﷺ';
-        return formatCompactCount(d.data.totalOccurrences);
+        return formatCompactCount(d.data.totalOccurrences ?? 0);
       });
 
-    // Turkish name below node
     nodeG
       .append('text')
-      .attr('y', (d) => d.radius + 15)
+      .attr('y', (d: SimNode) => d.radius + 15)
       .attr('text-anchor', 'middle')
-      .attr('font-size', (d) => (d.data.role === 'book' ? '10.5px' : '11.5px'))
-      .attr('font-weight', (d) =>
+      .attr('font-size', (d: SimNode) => (d.data.role === 'book' ? '10.5px' : '11.5px'))
+      .attr('font-weight', (d: SimNode) =>
         d.id === selectedNodeId || d.data.role === 'sahabi' || d.data.role === 'prophet'
           ? '600'
           : '500',
@@ -663,12 +682,11 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
       .attr('stroke-width', 3.5)
       .attr('stroke-linejoin', 'round')
       .style('pointer-events', 'none')
-      .text((d) => truncateNodeLabel(d.data.nameTr, d.data.role === 'book' ? 16 : 22));
+      .text((d: SimNode) => truncateNodeLabel(d.data.nameTr, d.data.role === 'book' ? 16 : 22));
 
-    // Subtle secondary role or book-coverage caption beneath the name
     nodeG
       .append('text')
-      .attr('y', (d) => d.radius + 28)
+      .attr('y', (d: SimNode) => d.radius + 28)
       .attr('text-anchor', 'middle')
       .attr('font-size', '9.5px')
       .attr('fill', textSecondary)
@@ -676,23 +694,23 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
       .attr('stroke', labelHalo)
       .attr('stroke-width', 3)
       .style('pointer-events', 'none')
-      .text((d) => {
+      .text((d: SimNode) => {
         if (d.data.role === 'prophet') return 'Hadis Kaynağı';
-        if (d.data.role === 'compiler') return BOOKS_BY_ID[bookId].shortTitle;
-        if (d.data.role === 'book') return `${d.data.totalOccurrences.toLocaleString('tr-TR')} eşleşme`;
-        return `${palette[d.data.role].label} · ${d.data.booksCovered}/9 kitap`;
+        if (d.data.role === 'compiler') return BOOKS_BY_ID[bookId]?.shortTitle ?? bookId;
+        if (d.data.role === 'book') return `${(d.data.totalOccurrences ?? 0).toLocaleString('tr-TR')} eşleşme`;
+        const theme = palette[d.data.role] ?? palette.seyh;
+        return `${theme.label} · ${d.data.booksCovered ?? 1}/9 kitap`;
       });
 
-    // Interactive hover highlighting
     const applyFocusHighlight = (focusNodeId: string | null, focusEdgeId: string | null) => {
       if (!focusNodeId && !focusEdgeId) {
         nodeG.attr('opacity', 1);
         linkPaths
-          .attr('stroke', (d) =>
+          .attr('stroke', (d: SimLink) =>
             d.data.transmissionCategory === 'crossbook' ? edgeColorCross : edgeColorDefault,
           )
-          .attr('stroke-opacity', (d) => (d.data.transmissionCategory === 'crossbook' ? 0.65 : 0.85))
-          .attr('marker-end', (d) =>
+          .attr('stroke-opacity', (d: SimLink) => (d.data.transmissionCategory === 'crossbook' ? 0.65 : 0.85))
+          .attr('marker-end', (d: SimLink) =>
             d.data.transmissionCategory === 'crossbook'
               ? 'url(#isnad-arrow-cross)'
               : 'url(#isnad-arrow-default)',
@@ -703,51 +721,51 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
 
       if (focusEdgeId) {
         const edgeObj = simLinks.find((l) => l.id === focusEdgeId);
-        nodeG.attr('opacity', (d) =>
+        nodeG.attr('opacity', (d: SimNode) =>
           edgeObj && (d.id === edgeObj.sourceId || d.id === edgeObj.targetId) ? 1 : 0.28,
         );
         linkPaths
-          .attr('stroke', (d) =>
+          .attr('stroke', (d: SimLink) =>
             d.id === focusEdgeId
               ? edgeColorActive
               : d.data.transmissionCategory === 'crossbook'
                 ? edgeColorCross
                 : edgeColorDefault,
           )
-          .attr('stroke-opacity', (d) => (d.id === focusEdgeId ? 1 : 0.2))
-          .attr('marker-end', (d) =>
+          .attr('stroke-opacity', (d: SimLink) => (d.id === focusEdgeId ? 1 : 0.2))
+          .attr('marker-end', (d: SimLink) =>
             d.id === focusEdgeId
               ? 'url(#isnad-arrow-active)'
               : d.data.transmissionCategory === 'crossbook'
                 ? 'url(#isnad-arrow-cross)'
                 : 'url(#isnad-arrow-default)',
           );
-        linkLabels.attr('opacity', (d) => (d.id === focusEdgeId ? 1 : 0.2));
+        linkLabels.attr('opacity', (d: SimLink) => (d.id === focusEdgeId ? 1 : 0.2));
         return;
       }
 
       if (focusNodeId) {
         const connected = neighborsMap.get(focusNodeId) ?? new Set([focusNodeId]);
-        nodeG.attr('opacity', (d) => (connected.has(d.id) ? 1 : 0.28));
+        nodeG.attr('opacity', (d: SimNode) => (connected.has(d.id) ? 1 : 0.28));
         linkPaths
-          .attr('stroke', (d) =>
+          .attr('stroke', (d: SimLink) =>
             d.sourceId === focusNodeId || d.targetId === focusNodeId
               ? edgeColorActive
               : d.data.transmissionCategory === 'crossbook'
                 ? edgeColorCross
                 : edgeColorDefault,
           )
-          .attr('stroke-opacity', (d) =>
+          .attr('stroke-opacity', (d: SimLink) =>
             d.sourceId === focusNodeId || d.targetId === focusNodeId ? 1 : 0.18,
           )
-          .attr('marker-end', (d) =>
+          .attr('marker-end', (d: SimLink) =>
             d.sourceId === focusNodeId || d.targetId === focusNodeId
               ? 'url(#isnad-arrow-active)'
               : d.data.transmissionCategory === 'crossbook'
                 ? 'url(#isnad-arrow-cross)'
                 : 'url(#isnad-arrow-default)',
           );
-        linkLabels.attr('opacity', (d) =>
+        linkLabels.attr('opacity', (d: SimLink) =>
           d.sourceId === focusNodeId || d.targetId === focusNodeId ? 1 : 0.2,
         );
       }
@@ -763,12 +781,12 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
     };
 
     nodeG
-      .on('mouseenter', function (event: MouseEvent, d) {
+      .on('mouseenter', function (event: MouseEvent, d: SimNode) {
         applyFocusHighlight(d.id, null);
         const pos = getRelativePointer(event);
         setHoverCard({ x: pos.x, y: pos.y, kind: 'node', node: d.data });
       })
-      .on('mousemove', function (event: MouseEvent, d) {
+      .on('mousemove', function (event: MouseEvent, d: SimNode) {
         const pos = getRelativePointer(event);
         setHoverCard({ x: pos.x, y: pos.y, kind: 'node', node: d.data });
       })
@@ -776,11 +794,11 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
         applyFocusHighlight(null, null);
         setHoverCard(null);
       })
-      .on('click', (event: MouseEvent, d) => {
+      .on('click', (event: MouseEvent, d: SimNode) => {
         event.stopPropagation();
         setSelectedNodeId(d.id);
       })
-      .on('dblclick', (event: MouseEvent, d) => {
+      .on('dblclick', (event: MouseEvent, d: SimNode) => {
         event.stopPropagation();
         d.fx = null;
         d.fy = null;
@@ -788,7 +806,7 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
       });
 
     linkHitPaths
-      .on('mouseenter', (event: MouseEvent, d) => {
+      .on('mouseenter', (event: MouseEvent, d: SimLink) => {
         applyFocusHighlight(null, d.id);
         const src = nodeById.get(d.sourceId)?.data.nameTr ?? d.sourceId;
         const tgt = nodeById.get(d.targetId)?.data.nameTr ?? d.targetId;
@@ -802,12 +820,12 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
             targetName: tgt,
             termTr: d.data.transmissionTermTr,
             termAr: d.data.transmissionTermAr,
-            coOccurrences: d.data.corpusCoOccurrences,
+            coOccurrences: d.data.corpusCoOccurrences ?? 0,
             isCrossBook: d.data.transmissionCategory === 'crossbook',
           },
         });
       })
-      .on('mousemove', (event: MouseEvent, d) => {
+      .on('mousemove', (event: MouseEvent, d: SimLink) => {
         const src = nodeById.get(d.sourceId)?.data.nameTr ?? d.sourceId;
         const tgt = nodeById.get(d.targetId)?.data.nameTr ?? d.targetId;
         const pos = getRelativePointer(event);
@@ -820,7 +838,7 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
             targetName: tgt,
             termTr: d.data.transmissionTermTr,
             termAr: d.data.transmissionTermAr,
-            coOccurrences: d.data.corpusCoOccurrences,
+            coOccurrences: d.data.corpusCoOccurrences ?? 0,
             isCrossBook: d.data.transmissionCategory === 'crossbook',
           },
         });
@@ -830,27 +848,26 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
         setHoverCard(null);
       });
 
-    // Configure D3 Force Simulation
     const simulation = d3
-      .forceSimulation<SimNode>(simNodes)
+      .forceSimulation(simNodes)
       .force(
         'link',
         d3
-          .forceLink<SimNode, SimLink>(simLinks)
-          .id((d) => d.id)
-          .distance((d) =>
+          .forceLink(simLinks)
+          .id((d: any) => d.id)
+          .distance((d: any) =>
             d.data.transmissionCategory === 'crossbook'
               ? 120
               : layoutMode === 'layered'
                 ? Math.max(92, usableW / Math.max(2, maxTabaka))
                 : 118,
           )
-          .strength((d) => (d.data.transmissionCategory === 'crossbook' ? 0.25 : 0.7)),
+          .strength((d: any) => (d.data.transmissionCategory === 'crossbook' ? 0.25 : 0.7)),
       )
       .force('charge', d3.forceManyBody().strength(layoutMode === 'layered' ? -240 : -460))
       .force(
         'collide',
-        d3.forceCollide<SimNode>().radius((d) => d.radius + 32).iterations(3),
+        d3.forceCollide().radius((d: any) => d.radius + 32).iterations(3),
       );
 
     if (layoutMode === 'layered') {
@@ -858,39 +875,36 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
         .force(
           'x',
           d3
-            .forceX<SimNode>((d) => tabakaX(d.data.tabakaIndex))
+            .forceX((d: any) => tabakaX(d.data.tabakaIndex))
             .strength(0.85),
         )
-        .force('y', d3.forceY<SimNode>(height / 2).strength(0.14));
+        .force('y', d3.forceY(height / 2).strength(0.14));
     } else {
       simulation
         .force('center', d3.forceCenter(width / 2, height / 2))
-        .force('x', d3.forceX<SimNode>(width / 2).strength(0.06))
-        .force('y', d3.forceY<SimNode>(height / 2).strength(0.08));
+        .force('x', d3.forceX(width / 2).strength(0.06))
+        .force('y', d3.forceY(height / 2).strength(0.08));
     }
 
-    // D3 Drag behavior
     const dragBehavior = d3
-      .drag<SVGGElement, SimNode>()
-      .on('start', (event, d) => {
+      .drag()
+      .on('start', (event, d: any) => {
         if (!event.active) simulation.alphaTarget(0.28).restart();
         d.fx = d.x;
         d.fy = d.y;
       })
-      .on('drag', (event, d) => {
+      .on('drag', (event, d: any) => {
         d.fx = event.x;
         d.fy = event.y;
       })
-      .on('end', (event, d) => {
+      .on('end', (event, d: any) => {
         if (!event.active) simulation.alphaTarget(0);
-        // Keep pinned where user dragged it (double-click unpins)
         d.fx = event.x;
         d.fy = event.y;
       });
 
-    nodeG.call(dragBehavior);
+    nodeG.call(dragBehavior as any);
 
-    // Helper to compute curved path stopping neatly on node boundaries
     const computeCurvedPath = (l: SimLink): { d: string; midX: number; midY: number } => {
       const s = l.source as SimNode;
       const t = l.target as SimNode;
@@ -910,12 +924,11 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
       const endX = tx - ux * (t.radius + 8);
       const endY = ty - uy * (t.radius + 8);
 
-      // Gentle arc curvature (larger curve for multi-chain edges or cross-book links)
-      const curveSign = l.data.chainIndex % 2 === 0 ? -1 : 1;
+      const curveSign = (l.data.chainIndex ?? 0) % 2 === 0 ? -1 : 1;
       const curveMagnitude =
         l.data.transmissionCategory === 'crossbook'
           ? 20
-          : l.data.chainIndex > 0
+          : (l.data.chainIndex ?? 0) > 0
             ? 24 * curveSign
             : Math.min(18, dist * 0.08);
 
@@ -924,7 +937,6 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
       const cx = mx - uy * curveMagnitude;
       const cy = my + ux * curveMagnitude;
 
-      // Point on quadratic Bezier at t=0.5
       const labelX = 0.25 * startX + 0.5 * cx + 0.25 * endX;
       const labelY = 0.25 * startY + 0.5 * cy + 0.25 * endY - 5;
 
@@ -936,15 +948,14 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
     };
 
     const tickRender = () => {
-      linkPaths.attr('d', (d) => computeCurvedPath(d).d);
-      linkHitPaths.attr('d', (d) => computeCurvedPath(d).d);
+      linkPaths.attr('d', (d: SimLink) => computeCurvedPath(d).d);
+      linkHitPaths.attr('d', (d: SimLink) => computeCurvedPath(d).d);
       linkLabels
-        .attr('x', (d) => computeCurvedPath(d).midX)
-        .attr('y', (d) => computeCurvedPath(d).midY);
-      nodeG.attr('transform', (d) => `translate(${(d.x ?? 0).toFixed(1)},${(d.y ?? 0).toFixed(1)})`);
+        .attr('x', (d: SimLink) => computeCurvedPath(d).midX)
+        .attr('y', (d: SimLink) => computeCurvedPath(d).midY);
+      nodeG.attr('transform', (d: SimNode) => `translate(${(d.x ?? 0).toFixed(1)},${(d.y ?? 0).toFixed(1)})`);
     };
 
-    // Pre-settle synchronously a bit so first frame is already composed cleanly
     simulation.on('tick', tickRender);
     for (let i = 0; i < 60; i += 1) {
       simulation.tick();
@@ -974,14 +985,14 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
 
   const narratorCount = useMemo(() => {
     if (!data) return 0;
-    return data.nodes.filter(
+    return (data.nodes ?? []).filter(
       (n) => n.role !== 'prophet' && n.role !== 'compiler' && n.role !== 'book',
     ).length;
   }, [data]);
 
   const maxBookCountForSelected = useMemo(() => {
     if (!selectedNode) return 1;
-    return Math.max(1, ...KUTUBI_TISA_BOOKS.map((b) => selectedNode.byBook[b.id] ?? 0));
+    return Math.max(1, ...KUTUBI_TISA_BOOKS.map((b) => selectedNode.byBook?.[b.id] ?? 0));
   }, [selectedNode]);
 
   return (
@@ -990,7 +1001,6 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
       aria-label="İsnâd zinciri ve râvî ağı"
       className="border border-stone-200/90 bg-white dark:border-stone-800 dark:bg-[#1C1B18]"
     >
-      {/* Header & Controls Bar */}
       <div className="flex flex-wrap items-start justify-between gap-4 border-b border-stone-200/80 px-5 py-4 dark:border-stone-800">
         <div>
           <div className="flex items-center gap-2">
@@ -1006,11 +1016,15 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
             <p className="mt-1 text-xs text-stone-500 dark:text-stone-400 tabular-nums">
               <span>{narratorCount} râvî düğümü</span>
               <span className="mx-1.5 text-stone-300 dark:text-stone-600">·</span>
-              <span>{data.chainCount} isnâd tarîki</span>
-              <span className="mx-1.5 text-stone-300 dark:text-stone-600">·</span>
-              <span>
-                {data.totalIndexedCorpus.toLocaleString('tr-TR')} hadislik Kütüb-i Tis’a frekansı
-              </span>
+              <span>{data.chainCount ?? 1} isnâd tarîki</span>
+              {(data.totalIndexedCorpus ?? 0) > 0 ? (
+                <>
+                  <span className="mx-1.5 text-stone-300 dark:text-stone-600">·</span>
+                  <span>
+                    {(data.totalIndexedCorpus ?? 0).toLocaleString('tr-TR')} hadislik Kütüb-i Tis’a frekansı
+                  </span>
+                </>
+              ) : null}
             </p>
           ) : (
             <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
@@ -1019,9 +1033,7 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
           )}
         </div>
 
-        {/* Interactive Graph Toolbar */}
         <div className="flex flex-wrap items-center gap-2">
-          {/* Layout Mode Segmented Control */}
           <div
             role="group"
             aria-label="Ağ yerleşim kipi"
@@ -1048,7 +1060,6 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
             ))}
           </div>
 
-          {/* Toggle 9-Book Cross-Corpus Connections */}
           <button
             type="button"
             onClick={() => setShowBookHubs((v) => !v)}
@@ -1064,7 +1075,6 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
             <span>9 Kitap Bağlantısı</span>
           </button>
 
-          {/* Toggle Edge Labels */}
           <button
             type="button"
             onClick={() => setShowEdgeLabels((v) => !v)}
@@ -1078,7 +1088,6 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
             Sîga Etiketleri
           </button>
 
-          {/* Zoom & Expand Controls */}
           <div className="inline-flex items-center rounded-md border border-stone-200 bg-white dark:border-stone-700 dark:bg-stone-900">
             <button
               type="button"
@@ -1124,7 +1133,6 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
         </div>
       </div>
 
-      {/* Loading / Error / Graph Body */}
       {loading ? (
         <div className="flex flex-col items-center justify-center gap-2.5 px-6 py-16 text-center">
           <Loader2 className="h-5 w-5 animate-spin text-[#14532D] dark:text-emerald-400" />
@@ -1136,7 +1144,6 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
         <div className="p-6 text-xs text-red-700 dark:text-red-400">{error}</div>
       ) : data && activeGraph ? (
         <div>
-          {/* Interactive D3 SVG Canvas */}
           <div
             ref={containerRef}
             className="relative w-full overflow-hidden border-b border-stone-200/80 bg-[#FAF8F4] dark:border-stone-800 dark:bg-[#151412]"
@@ -1151,7 +1158,6 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
               className="block h-full w-full select-none"
             />
 
-            {/* Floating Hover Tooltip */}
             {hoverCard ? (
               <div
                 className="pointer-events-none absolute z-20 max-w-[240px] border border-stone-200 bg-white/95 px-3 py-2.5 text-xs shadow-md backdrop-blur-xs dark:border-stone-700 dark:bg-[#1E1D1A]/95"
@@ -1176,8 +1182,8 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
                       {hoverCard.node.deathHijri ? ` · ${hoverCard.node.deathHijri}` : ''}
                     </p>
                     <p className="border-t border-stone-100 pt-1 text-[11px] font-medium tabular-nums text-[#14532D] dark:border-stone-800 dark:text-emerald-400">
-                      {hoverCard.node.totalOccurrences.toLocaleString('tr-TR')} rivayet ·{' '}
-                      {hoverCard.node.booksCovered}/9 kitapta geçiyor
+                      {(hoverCard.node.totalOccurrences ?? 0).toLocaleString('tr-TR')} rivayet ·{' '}
+                      {hoverCard.node.booksCovered ?? 1}/9 kitapta geçiyor
                     </p>
                   </div>
                 ) : hoverCard.kind === 'edge' && hoverCard.edge ? (
@@ -1192,7 +1198,7 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
                       Sîga: <span className="font-medium">{hoverCard.edge.termTr}</span>
                     </p>
                     <p className="border-t border-stone-100 pt-1 text-[11px] font-medium tabular-nums text-[#854D0E] dark:border-amber-400">
-                      Kütüb-i Tis’a’da {hoverCard.edge.coOccurrences.toLocaleString('tr-TR')} ortak
+                      Kütüb-i Tis’a’da {(hoverCard.edge.coOccurrences ?? 0).toLocaleString('tr-TR')} ortak
                       geçiş
                     </p>
                   </div>
@@ -1200,13 +1206,11 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
               </div>
             ) : null}
 
-            {/* Subtle interaction hint in bottom-right corner */}
             <div className="pointer-events-none absolute right-3 bottom-2.5 text-[10.5px] text-stone-400 dark:text-stone-500">
               Düğümleri sürükleyin · Yakınlaştırmak için kaydırın · Detay için tıklayın
             </div>
           </div>
 
-          {/* Accessible Color + Role Legend & Scale Key */}
           <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 border-b border-stone-200/80 bg-stone-50/70 px-5 py-2.5 text-[11px] text-stone-600 dark:border-stone-800 dark:bg-[#171614] dark:text-stone-400">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
               {roleLegend.map((item) => (
@@ -1225,10 +1229,8 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
             </span>
           </div>
 
-          {/* Selected Narrator Inspector Panel */}
           {selectedNode ? (
             <div className="grid grid-cols-1 gap-6 p-5 lg:grid-cols-12">
-              {/* Left Column: Narrator Profile & 9-Book Frequency Distribution */}
               <div className="space-y-4 lg:col-span-7">
                 <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-stone-100 pb-3 dark:border-stone-800">
                   <div>
@@ -1324,7 +1326,6 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
                   </div>
                 ) : null}
 
-                {/* 9-Book Frequency Breakdown */}
                 <div className="space-y-2.5">
                   <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
                     <span className="font-medium text-stone-800 dark:text-stone-200">
@@ -1333,15 +1334,15 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
                     <span className="tabular-nums text-stone-500 dark:text-stone-400">
                       Toplam{' '}
                       <strong className="font-semibold text-[#14532D] dark:text-emerald-400">
-                        {selectedNode.totalOccurrences.toLocaleString('tr-TR')}
+                        {(selectedNode.totalOccurrences ?? 0).toLocaleString('tr-TR')}
                       </strong>{' '}
-                      rivayet · {selectedNode.booksCovered}/9 kaynak
+                      rivayet · {selectedNode.booksCovered ?? 1}/9 kaynak
                     </span>
                   </div>
 
                   <div className="grid grid-cols-1 gap-x-6 gap-y-1.5 sm:grid-cols-2">
                     {KUTUBI_TISA_BOOKS.map((b) => {
-                      const cnt = selectedNode.byBook[b.id] ?? 0;
+                      const cnt = selectedNode.byBook?.[b.id] ?? 0;
                       const pct = cnt > 0 ? Math.max(4, Math.round((cnt / maxBookCountForSelected) * 100)) : 0;
                       const isCurrentBook = b.id === bookId;
                       return (
@@ -1379,9 +1380,7 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
                 </div>
               </div>
 
-              {/* Right Column: Chain Relationships + Clickable Sample Hadiths */}
               <div className="space-y-4 border-t border-stone-100 pt-4 lg:col-span-5 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-6 dark:border-stone-800">
-                {/* Direct Teacher/Student Links in This Hadith */}
                 <div className="space-y-2.5">
                   <h5 className="text-xs font-semibold text-stone-800 dark:text-stone-200">
                     Bu İsnâddaki Bağlantıları
@@ -1406,7 +1405,7 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
                             <p className="text-[11px] text-stone-500 dark:text-stone-400">
                               {edge.transmissionTermTr} ·{' '}
                               <span className="tabular-nums">
-                                {edge.corpusCoOccurrences.toLocaleString('tr-TR')} ortak rivayet
+                                {(edge.corpusCoOccurrences ?? 0).toLocaleString('tr-TR')} ortak rivayet
                               </span>
                             </p>
                           </div>
@@ -1435,7 +1434,7 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
                             <p className="text-[11px] text-stone-500 dark:text-stone-400">
                               {edge.transmissionTermTr} ·{' '}
                               <span className="tabular-nums">
-                                {edge.corpusCoOccurrences.toLocaleString('tr-TR')} ortak rivayet
+                                {(edge.corpusCoOccurrences ?? 0).toLocaleString('tr-TR')} ortak rivayet
                               </span>
                             </p>
                           </div>
@@ -1453,8 +1452,7 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
                   ) : null}
                 </div>
 
-                {/* Sample Hadiths from Kütüb-i Tis'a for this Narrator */}
-                {selectedNode.sampleHadiths.length > 0 ? (
+                {Array.isArray(selectedNode.sampleHadiths) && selectedNode.sampleHadiths.length > 0 ? (
                   <div className="space-y-2 border-t border-stone-100 pt-3.5 dark:border-stone-800">
                     <h5 className="text-xs font-semibold text-stone-800 dark:text-stone-200">
                       Bu Râvînin Diğer Rivayetleri
@@ -1488,7 +1486,6 @@ export const IsnadNetworkGraph: React.FC<IsnadNetworkGraphProps> = ({
             </div>
           ) : null}
 
-          {/* Raw Arabic Isnad Excerpt Footnote */}
           {data.rawIsnadAr ? (
             <div className="border-t border-stone-200/80 bg-[#FAF8F4]/70 px-5 py-3 dark:border-stone-800 dark:bg-[#151412]">
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-500 dark:text-stone-400">
