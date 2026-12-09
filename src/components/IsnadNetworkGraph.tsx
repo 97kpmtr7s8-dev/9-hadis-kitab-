@@ -13,7 +13,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { BOOKS_BY_ID, KUTUBI_TISA_BOOKS } from '../data/booksMeta.ts';
-import { getHadithIsnadNetworkDirect } from '../lib/clientApi.ts';
+import * as clientApi from '../lib/clientApi.ts';
 import type {
   BookId,
   HadithIsnadNetworkResponse,
