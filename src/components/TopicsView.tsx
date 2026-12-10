@@ -211,7 +211,6 @@ export const TopicsView: React.FC<TopicsViewProps> = ({
               {activeSub ? activeSub.description : activeMain.description}
             </p>
           </div>
-
           <div className="flex items-center gap-3 text-xs text-stone-500 dark:text-stone-400">
             <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
             <label htmlFor="category-sort" className="sr-only">
@@ -427,7 +426,6 @@ export const TopicsView: React.FC<TopicsViewProps> = ({
                 ))}
               </div>
             )}
-
             {hadithData && (hadithData.totalPages ?? 0) > 1 ? (
               <div className="flex items-center justify-between border-t border-stone-200 pt-5 dark:border-stone-800">
                 <button
@@ -568,4 +566,83 @@ export const TopicsView: React.FC<TopicsViewProps> = ({
           {treeError}
         </div>
       ) : loadingTree ? (
-        <div className="flex items-center justify-center gap-2.5 border border-stone
+        <div className="flex items-center justify-center gap-2.5 border border-stone-200 bg-white py-24 text-sm text-stone-500 dark:border-stone-800 dark:bg-[#1B1A17] dark:text-stone-400">
+          <Loader2 className="h-4 w-4 animate-spin text-[#14532D] dark:text-emerald-400" />
+          <span>Kütüb-i Tis’a kategorileri ve rivayet dağılımı hesaplanıyor…</span>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          {categoriesList.map((cat) => {
+            const catSubs = Array.isArray(cat.subCategories) ? cat.subCategories : [];
+            return (
+              <section
+                key={cat.id}
+                className="flex flex-col justify-between border border-stone-200/90 bg-white p-6 transition-colors hover:border-stone-300 dark:border-stone-800 dark:bg-[#1B1A17] dark:hover:border-stone-700"
+              >
+                <div>
+                  <div className="flex items-baseline justify-between gap-3">
+                    <div className="flex items-baseline gap-2.5">
+                      <span className="text-xs font-medium tabular-nums text-stone-400 dark:text-stone-500">
+                        {String(cat.order ?? 0).padStart(2, '0')}
+                      </span>
+                      <span className="text-xs tabular-nums text-[#14532D] font-medium dark:text-emerald-400">
+                        {(cat.count ?? 0).toLocaleString('tr-TR')} rivayet
+                      </span>
+                    </div>
+                    <span
+                      lang="ar"
+                      dir="rtl"
+                      className="font-arabic text-lg text-[#854D0E] dark:text-amber-400"
+                    >
+                      {cat.arabicTitle}
+                    </span>
+                  </div>
+
+                  <h2 className="font-display mt-2 text-2xl font-semibold text-stone-900 dark:text-stone-100">
+                    {cat.title}
+                  </h2>
+
+                  <p className="mt-1.5 text-sm leading-relaxed text-stone-600 dark:text-stone-400">
+                    {cat.description}
+                  </p>
+
+                  <div className="mt-5 divide-y divide-stone-100 border-t border-stone-100 dark:divide-stone-800/80 dark:border-stone-800/80">
+                    {catSubs.map((sub) => (
+                      <button
+                        key={sub.id}
+                        type="button"
+                        onClick={() => handleOpenCategory(cat.id, sub.id)}
+                        className="group flex w-full items-center justify-between gap-3 py-2.5 text-left transition-colors hover:text-[#14532D] dark:hover:text-emerald-400"
+                      >
+                        <span className="text-[13px] font-medium text-stone-800 group-hover:text-[#14532D] dark:text-stone-200 dark:group-hover:text-emerald-400">
+                          {sub.title}
+                        </span>
+                        <span className="shrink-0 text-xs tabular-nums text-stone-400 group-hover:text-[#14532D] dark:text-stone-500 dark:group-hover:text-emerald-400">
+                          {(sub.count ?? 0).toLocaleString('tr-TR')}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="mt-5 flex items-center justify-between border-t border-stone-100 pt-4 dark:border-stone-800">
+                  <span className="text-[11px] text-stone-400 dark:text-stone-500">
+                    {catSubs.length} alt kategori
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenCategory(cat.id, null)}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#14532D] transition-colors hover:text-[#166534] dark:text-emerald-400 dark:hover:text-emerald-300"
+                  >
+                    <span>Ana Başlıktaki Tüm Hadisleri Listele</span>
+                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              </section>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};
