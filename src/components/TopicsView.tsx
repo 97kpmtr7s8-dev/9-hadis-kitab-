@@ -127,7 +127,7 @@ export const TopicsView: React.FC<TopicsViewProps> = ({
           pageSize: 15,
         })) as CategoryHadithsResponse;
 
-        if (sort === 'number' && Array.isArray(data.results)) {
+        if (sort === 'number' && Array.isArray(data?.results)) {
           data.results = [...data.results].sort((a, b) => a.hadithNumber - b.hadithNumber);
         }
         setHadithData(data);
@@ -165,11 +165,17 @@ export const TopicsView: React.FC<TopicsViewProps> = ({
     setPage(1);
   };
 
-  const activeMain: MainCategoryStats | undefined = treeData?.categories.find(
+  const categoriesList = Array.isArray(treeData?.categories) ? treeData.categories : [];
+
+  const activeMain: MainCategoryStats | undefined = categoriesList.find(
     (c) => c.id === selectedMainId,
   );
   if (selectedMainId && activeMain) {
-    const activeSub = activeMain.subCategories.find((s) => s.id === selectedSubId);
+    const subCategoriesList = Array.isArray(activeMain.subCategories)
+      ? activeMain.subCategories
+      : [];
+    const activeSub = subCategoriesList.find((s) => s.id === selectedSubId);
+    const hadithResults = Array.isArray(hadithData?.results) ? hadithData.results : [];
 
     return (
       <div className="space-y-7">
@@ -245,11 +251,11 @@ export const TopicsView: React.FC<TopicsViewProps> = ({
                 >
                   <span>Tüm Alt Başlıklar</span>
                   <span className="tabular-nums text-[11px] text-stone-400 dark:text-stone-500">
-                    {activeMain.count.toLocaleString('tr-TR')}
+                    {(activeMain.count ?? 0).toLocaleString('tr-TR')}
                   </span>
                 </button>
 
-                {activeMain.subCategories.map((sub) => {
+                {subCategoriesList.map((sub) => {
                   const isActive = selectedSubId === sub.id;
                   return (
                     <button
@@ -264,7 +270,7 @@ export const TopicsView: React.FC<TopicsViewProps> = ({
                     >
                       <span className="leading-snug">{sub.title}</span>
                       <span className="shrink-0 tabular-nums text-[11px] text-stone-400 dark:text-stone-500">
-                        {sub.count.toLocaleString('tr-TR')}
+                        {(sub.count ?? 0).toLocaleString('tr-TR')}
                       </span>
                     </button>
                   );
@@ -290,9 +296,13 @@ export const TopicsView: React.FC<TopicsViewProps> = ({
                   <span>Tüm Kütüb-i Tis’a (9 Kitap)</span>
                   <span className="tabular-nums text-[11px] text-stone-400 dark:text-stone-500">
                     {(
-                      Object.values(hadithData?.bookCounts ?? {}).reduce((a, b) => a + b, 0) ||
+                      Object.values(hadithData?.bookCounts ?? {}).reduce(
+                        (a, b) => Number(a ?? 0) + Number(b ?? 0),
+                        0,
+                      ) ||
                       activeSub?.count ||
-                      activeMain.count
+                      activeMain.count ||
+                      0
                     ).toLocaleString('tr-TR')}
                   </span>
                 </button>
@@ -314,7 +324,7 @@ export const TopicsView: React.FC<TopicsViewProps> = ({
                     >
                       <span>{book.shortTitle}</span>
                       <span className="tabular-nums text-[11px] text-stone-400 dark:text-stone-500">
-                        {count.toLocaleString('tr-TR')}
+                        {(count ?? 0).toLocaleString('tr-TR')}
                       </span>
                     </button>
                   );
@@ -327,7 +337,7 @@ export const TopicsView: React.FC<TopicsViewProps> = ({
                 Diğer İlim Dalları
               </p>
               <div className="mt-3 space-y-1.5">
-                {treeData?.categories.map((cat) => (
+                {categoriesList.map((cat) => (
                   <button
                     key={cat.id}
                     type="button"
@@ -339,10 +349,10 @@ export const TopicsView: React.FC<TopicsViewProps> = ({
                     }`}
                   >
                     <span>
-                      {String(cat.order).padStart(2, '0')} · {cat.title}
+                      {String(cat.order ?? 0).padStart(2, '0')} · {cat.title}
                     </span>
                     <span className="tabular-nums text-[11px] text-stone-400 dark:text-stone-500">
-                      {cat.count.toLocaleString('tr-TR')}
+                      {(cat.count ?? 0).toLocaleString('tr-TR')}
                     </span>
                   </button>
                 ))}
@@ -365,7 +375,7 @@ export const TopicsView: React.FC<TopicsViewProps> = ({
                   </>
                 )}
               </span>
-              {hadithData && hadithData.totalPages > 1 ? (
+              {hadithData && (hadithData.totalPages ?? 0) > 1 ? (
                 <span className="tabular-nums">
                   Sayfa {hadithData.page} / {hadithData.totalPages}
                 </span>
@@ -381,13 +391,13 @@ export const TopicsView: React.FC<TopicsViewProps> = ({
                 <Loader2 className="h-4 w-4 animate-spin text-[#14532D] dark:text-emerald-400" />
                 <span>Seçili ilim dalındaki rivayetler derleniyor…</span>
               </div>
-            ) : hadithData && hadithData.results.length === 0 ? (
+            ) : hadithData && hadithResults.length === 0 ? (
               <div className="border border-stone-200 bg-white p-10 text-center text-sm text-stone-500 dark:border-stone-800 dark:bg-[#1B1A17] dark:text-stone-400">
                 Seçilen kaynak kitap filtresinde bu kategoriye ait rivayet bulunamadı.
               </div>
             ) : (
               <div className="space-y-4">
-                {hadithData?.results.map((hadith) => (
+                {hadithResults.map((hadith) => (
                   <div key={hadith.id} className="space-y-1">
                     {hadith.matchedBy ? (
                       <div className="flex items-center justify-between px-1 text-[11px] text-stone-500 dark:text-stone-400">
@@ -418,7 +428,7 @@ export const TopicsView: React.FC<TopicsViewProps> = ({
               </div>
             )}
 
-            {hadithData && hadithData.totalPages > 1 ? (
+            {hadithData && (hadithData.totalPages ?? 0) > 1 ? (
               <div className="flex items-center justify-between border-t border-stone-200 pt-5 dark:border-stone-800">
                 <button
                   type="button"
@@ -439,9 +449,9 @@ export const TopicsView: React.FC<TopicsViewProps> = ({
 
                 <button
                   type="button"
-                  disabled={page >= hadithData.totalPages || loadingHadiths}
+                  disabled={page >= (hadithData.totalPages ?? 1) || loadingHadiths}
                   onClick={() => {
-                    setPage((p) => Math.min(hadithData.totalPages, p + 1));
+                    setPage((p) => Math.min(hadithData.totalPages ?? 1, p + 1));
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                   }}
                   className="inline-flex h-9 items-center gap-1.5 border border-stone-300 bg-white px-3.5 text-xs font-medium text-stone-700 transition-colors hover:border-stone-400 hover:text-stone-950 disabled:opacity-40 dark:border-stone-700 dark:bg-[#1B1A17] dark:text-stone-300"
@@ -493,7 +503,7 @@ export const TopicsView: React.FC<TopicsViewProps> = ({
             <span>
               Taranan Külliyat:{' '}
               <strong className="font-semibold tabular-nums text-stone-800 dark:text-stone-200">
-                {treeData.totalIndexedHadiths.toLocaleString('tr-TR')} hadis
+                {(treeData.totalIndexedHadiths ?? 0).toLocaleString('tr-TR')} hadis
               </strong>
             </span>
             <span aria-hidden="true" className="text-stone-300 dark:text-stone-700">
@@ -502,7 +512,7 @@ export const TopicsView: React.FC<TopicsViewProps> = ({
             <span>
               Kategorize Edilen:{' '}
               <strong className="font-semibold tabular-nums text-[#14532D] dark:text-emerald-400">
-                {treeData.totalClassifiedHadiths.toLocaleString('tr-TR')} rivayet
+                {(treeData.totalClassifiedHadiths ?? 0).toLocaleString('tr-TR')} rivayet
               </strong>
             </span>
             <span aria-hidden="true" className="text-stone-300 dark:text-stone-700">
@@ -558,80 +568,4 @@ export const TopicsView: React.FC<TopicsViewProps> = ({
           {treeError}
         </div>
       ) : loadingTree ? (
-        <div className="flex items-center justify-center gap-2.5 border border-stone-200 bg-white py-24 text-sm text-stone-500 dark:border-stone-800 dark:bg-[#1B1A17] dark:text-stone-400">
-          <Loader2 className="h-4 w-4 animate-spin text-[#14532D] dark:text-emerald-400" />
-          <span>Kütüb-i Tis’a kategorileri ve rivayet dağılımı hesaplanıyor…</span>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-          {treeData?.categories.map((cat) => (
-            <section
-              key={cat.id}
-              className="flex flex-col justify-between border border-stone-200/90 bg-white p-6 transition-colors hover:border-stone-300 dark:border-stone-800 dark:bg-[#1B1A17] dark:hover:border-stone-700"
-            >
-              <div>
-                <div className="flex items-baseline justify-between gap-3">
-                  <div className="flex items-baseline gap-2.5">
-                    <span className="text-xs font-medium tabular-nums text-stone-400 dark:text-stone-500">
-                      {String(cat.order).padStart(2, '0')}
-                    </span>
-                    <span className="text-xs tabular-nums text-[#14532D] font-medium dark:text-emerald-400">
-                      {cat.count.toLocaleString('tr-TR')} rivayet
-                    </span>
-                  </div>
-                  <span
-                    lang="ar"
-                    dir="rtl"
-                    className="font-arabic text-lg text-[#854D0E] dark:text-amber-400"
-                  >
-                    {cat.arabicTitle}
-                  </span>
-                </div>
-
-                <h2 className="font-display mt-2 text-2xl font-semibold text-stone-900 dark:text-stone-100">
-                  {cat.title}
-                </h2>
-
-                <p className="mt-1.5 text-sm leading-relaxed text-stone-600 dark:text-stone-400">
-                  {cat.description}
-                </p>
-
-                <div className="mt-5 divide-y divide-stone-100 border-t border-stone-100 dark:divide-stone-800/80 dark:border-stone-800/80">
-                  {cat.subCategories.map((sub) => (
-                    <button
-                      key={sub.id}
-                      type="button"
-                      onClick={() => handleOpenCategory(cat.id, sub.id)}
-                      className="group flex w-full items-center justify-between gap-3 py-2.5 text-left transition-colors hover:text-[#14532D] dark:hover:text-emerald-400"
-                    >
-                      <span className="text-[13px] font-medium text-stone-800 group-hover:text-[#14532D] dark:text-stone-200 dark:group-hover:text-emerald-400">
-                        {sub.title}
-                      </span>
-                      <span className="shrink-0 text-xs tabular-nums text-stone-400 group-hover:text-[#14532D] dark:text-stone-500 dark:group-hover:text-emerald-400">
-                        {sub.count.toLocaleString('tr-TR')}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="mt-5 flex items-center justify-between border-t border-stone-100 pt-4 dark:border-stone-800">
-                <span className="text-[11px] text-stone-400 dark:text-stone-500">
-                  {cat.subCategories.length} alt kategori
-                </span>
-                <button
-                  type="button"
-                  onClick={() => handleOpenCategory(cat.id, null)}
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#14532D] transition-colors hover:text-[#166534] dark:text-emerald-400 dark:hover:text-emerald-300"
-                >
-                  <span>Ana Başlıktaki Tüm Hadisleri Listele</span>
-                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-              </div>
-            </section>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-};
+        <div className="flex items-center justify-center gap-2.5 border border-stone
